@@ -1,0 +1,40 @@
+# yenapin
+
+Firmware for the pin: a round 1.75" touch screen on your desk that talks with [yena](https://github.com/hyenayena)'s chat. You write to the chat, read its answers, and answer its questions and tool permissions on the pin. yena's side is the `pin` module.
+
+Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, CST9217 touch, ESP32-S3 with 8 MB PSRAM and 32 MB flash).
+
+## What it does
+- Wi-Fi: pick a network from a scan, type the password on the pin; up to 6 networks are remembered and the strongest one in range is joined at boot and after a drop.
+- Keyboard: QWERTY rows shaped to the round screen (10, 9, 9 and 5 keys). A key shows big above your finger while you press it and types when you lift it, so you can slide to the right one. Shift (once), digits and symbols.
+- Chat: messages and answers in a scrolling column, the answer as it is written, what the chat is doing, a stop button and a spinning ring while it works.
+- Asks: a tool permission is a card with Allow and Deny; a question shows its options as buttons (multi-select with Done), Other for your own answer, Dismiss.
+- Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena.
+- The screen dims after 30 s and turns off after 90 s without touches (AMOLED burn-in); a touch or an ask wakes it.
+
+## First start
+1. Choose your Wi-Fi and type its password.
+2. Type yena's address, e.g. `https://yena.example.com` (or `http://192.168.1.10` on your own network).
+3. The pin shows a code. In yena (once: `account grant pin`): `pin pair <code> [name]`.
+
+The protocol, its keys and the update rules are in [PROTOCOL.md](PROTOCOL.md).
+
+## Building
+ESP-IDF 5.5 or newer (CI builds with 6.0):
+
+```
+idf.py set-target esp32s3
+idf.py build
+idf.py -p /dev/cu.usbmodem101 flash monitor
+```
+
+Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yenapin.bin` (plus the bootloader and partition table for a first flash over USB) with `SHA256SUMS`. In yena: `pin firmware fetch`, then the pins offer the update.
+
+## Layout
+- `main/main.c` the app task: one queue of events from the UI, Wi-Fi, the link and OTA, and the screen state machine
+- `main/ui.c` LVGL screens: status, Wi-Fi list, keyboard, pairing, chat, settings, asks, update progress
+- `main/wifi.c` scan, join, remembered networks, reconnects
+- `main/link.c` the WebSocket to yena, pairing and the sealed session; `main/proto.c` the cryptography
+- `main/ota.c` the update; `main/store.c` NVS
+
+Fonts: Inter (SIL Open Font License, `main/fonts/OFL.txt`).

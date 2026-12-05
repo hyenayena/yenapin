@@ -1,0 +1,341 @@
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "esp_websocket_client.h"
+#include "esp_crt_bundle.h"
+#include "esp_app_desc.h"
+#include "esp_heap_caps.h"
+#include "esp_timer.h"
+#include "esp_log.h"
+#include "sodium.h"
+#include "app.h"
+#include "store.h"
+#include "proto.h"
+#include "link.h"
+
+static const char *TAG = "link";
+
+typedef enum { HS_NONE, HS_PAIR_SENT, HS_PAIR_PROVED, HS_HELLO_SENT, HS_AUTH, HS_ONLINE } hs_t;
+
+#define CODE_TTL_US (9LL * 60 * 1000000)
+
+static esp_websocket_client_handle_t ws;
+static SemaphoreHandle_t mu;
+static hs_t hs = HS_NONE;
+static bool running = false;
+static proto_eph_t eph;
+static proto_channel_t ch;
+static uint8_t nonce_d[PROTO_NONCE];
+static uint8_t pair_ky[32], pair_dk[32];
+static char code[PROTO_CODE_LEN + 1];
+static int64_t code_at = 0;
+static char dev[65];
+static uint8_t dkey[32];
+static bool have_key = false;
+static uint8_t *rx_buf, *tx_buf;
+static int rx_op = 0;
+static size_t rx_len = 0;
+static bool rx_drop = false;
+
+static void load_key(void)
+{
+	have_key = store_get_str("dev", dev, sizeof(dev)) && store_get_blob("dkey", dkey, sizeof(dkey));
+}
+
+bool link_paired(void) { return have_key; }
+
+void link_forget(void)
+{
+	store_erase("dev");
+	store_erase("dkey");
+	sodium_memzero(dkey, sizeof(dkey));
+	dev[0] = 0;
+	have_key = false;
+}
+
+static void send_text_json(cJSON *j)
+{
+	char *s = cJSON_PrintUnformatted(j);
+	if (s) {
+		esp_websocket_client_send_text(ws, s, strlen(s), pdMS_TO_TICKS(5000));
+		cJSON_free(s);
+	}
+	cJSON_Delete(j);
+}
+
+static void add_b64(cJSON *j, const char *key, const uint8_t *bin, size_t len)
+{
+	char buf[64];
+	proto_b64_enc(bin, len, buf, sizeof(buf));
+	cJSON_AddStringToObject(j, key, buf);
+}
+
+static bool get_b64(const cJSON *j, const char *key, uint8_t *out, size_t len)
+{
+	const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, key);
+	return cJSON_IsString(v) && proto_b64_dec(v->valuestring, out, len) == (int)len;
+}
+
+static const char *fw_version(void) { return esp_app_get_description()->version; }
+
+static void send_hello(void)
+{
+	proto_eph_new(&eph);
+	proto_random(nonce_d, sizeof(nonce_d));
+	cJSON *j = cJSON_CreateObject();
+	cJSON_AddStringToObject(j, "t", "hello");
+	cJSON_AddNumberToObject(j, "v", 1);
+	cJSON_AddStringToObject(j, "dev", dev);
+	add_b64(j, "e", eph.pk, 32);
+	add_b64(j, "n", nonce_d, sizeof(nonce_d));
+	hs = HS_HELLO_SENT;
+	send_text_json(j);
+}
+
+static void send_pair(void)
+{
+	int64_t now = esp_timer_get_time();
+	if (!code[0] || now - code_at > CODE_TTL_US) {
+		proto_pair_code(code);
+		code_at = now;
+	}
+	proto_eph_new(&eph);
+	uint8_t id[8];
+	proto_random(id, sizeof(id));
+	char id_hex[17];
+	sodium_bin2hex(id_hex, sizeof(id_hex), id, sizeof(id));
+	cJSON *j = cJSON_CreateObject();
+	cJSON_AddStringToObject(j, "t", "pair");
+	cJSON_AddNumberToObject(j, "v", 1);
+	cJSON_AddStringToObject(j, "id", id_hex);
+	add_b64(j, "e", eph.pk, 32);
+	cJSON_AddStringToObject(j, "fw", fw_version());
+	hs = HS_PAIR_SENT;
+	send_text_json(j);
+	app_post(EV_LINK_STATE, LINK_PAIRING, app_strdup(code));
+}
+
+static bool seal_send(const cJSON *msg)
+{
+	char *s = cJSON_PrintUnformatted(msg);
+	if (!s) return false;
+	size_t len = strlen(s);
+	bool ok = false;
+	if (len + PROTO_TAG <= PROTO_MAX_FRAME) {
+		size_t n = proto_seal(&ch, (const uint8_t *)s, len, tx_buf);
+		ok = esp_websocket_client_send_bin(ws, (const char *)tx_buf, n, pdMS_TO_TICKS(5000)) == (int)n;
+	}
+	cJSON_free(s);
+	return ok;
+}
+
+static void on_text(const char *s, size_t len)
+{
+	cJSON *j = cJSON_ParseWithLength(s, len);
+	if (!j) return;
+	const cJSON *t = cJSON_GetObjectItemCaseSensitive(j, "t");
+	const char *type = cJSON_IsString(t) ? t->valuestring : "";
+	uint8_t peer[32];
+
+	if (strcmp(type, "pair-wait") == 0 && hs == HS_PAIR_SENT && get_b64(j, "e", peer, 32)) {
+		uint8_t kd[32], mac[32];
+		if (proto_pair_keys(&eph, peer, code, kd, pair_ky, pair_dk)) {
+			proto_hmac(kd, "device", mac);
+			cJSON *p = cJSON_CreateObject();
+			cJSON_AddStringToObject(p, "t", "pair-proof");
+			add_b64(p, "m", mac, 32);
+			hs = HS_PAIR_PROVED;
+			send_text_json(p);
+		}
+		sodium_memzero(kd, sizeof(kd));
+	} else if (strcmp(type, "paired") == 0 && hs == HS_PAIR_PROVED) {
+		const cJSON *d = cJSON_GetObjectItemCaseSensitive(j, "dev");
+		uint8_t m[32], want[32];
+		char msg[80];
+		if (cJSON_IsString(d) && strlen(d->valuestring) < sizeof(dev) && get_b64(j, "m", m, 32)) {
+			snprintf(msg, sizeof(msg), "yena:%s", d->valuestring);
+			proto_hmac(pair_ky, msg, want);
+			if (sodium_memcmp(m, want, 32) == 0) {
+				strlcpy(dev, d->valuestring, sizeof(dev));
+				memcpy(dkey, pair_dk, 32);
+				store_set_str("dev", dev);
+				store_set_blob("dkey", dkey, 32);
+				have_key = true;
+				code[0] = 0;
+				app_post(EV_LINK_STATE, LINK_PAIRED, NULL);
+				send_hello();
+			} else {
+				ESP_LOGW(TAG, "pairing confirmation does not match");
+				app_post(EV_LINK_STATE, LINK_ERROR, app_strdup("The server could not prove the pairing"));
+			}
+		}
+		sodium_memzero(pair_ky, sizeof(pair_ky));
+		sodium_memzero(pair_dk, sizeof(pair_dk));
+	} else if (strcmp(type, "hello") == 0 && hs == HS_HELLO_SENT && get_b64(j, "e", peer, 32)) {
+		uint8_t ny[PROTO_NONCE];
+		if (get_b64(j, "n", ny, sizeof(ny)) && proto_session(&eph, peer, dkey, dev, nonce_d, ny, &ch)) {
+			cJSON *a = cJSON_CreateObject();
+			cJSON_AddStringToObject(a, "t", "auth");
+			cJSON_AddStringToObject(a, "fw", fw_version());
+			hs = HS_AUTH;
+			seal_send(a);
+			cJSON_Delete(a);
+		}
+	} else if (strcmp(type, "error") == 0) {
+		const cJSON *c = cJSON_GetObjectItemCaseSensitive(j, "code");
+		const char *cs = cJSON_IsString(c) ? c->valuestring : "";
+		ESP_LOGW(TAG, "server error %s", cs);
+		if (strcmp(cs, "unknown-device") == 0) {
+			link_forget();
+			app_post(EV_LINK_STATE, LINK_UNPAIRED, NULL);
+		} else if (strcmp(cs, "expired") == 0) {
+			code[0] = 0;
+		} else {
+			const cJSON *x = cJSON_GetObjectItemCaseSensitive(j, "x");
+			app_post(EV_LINK_STATE, LINK_ERROR, app_strdup(cJSON_IsString(x) ? x->valuestring : cs));
+		}
+	}
+	cJSON_Delete(j);
+}
+
+static void on_binary(const uint8_t *data, size_t len)
+{
+	if (hs != HS_AUTH && hs != HS_ONLINE) return;
+	uint8_t *pt = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
+	if (!pt) return;
+	xSemaphoreTake(mu, portMAX_DELAY);
+	int n = proto_open(&ch, data, len, pt);
+	xSemaphoreGive(mu);
+	if (n < 0) {
+		ESP_LOGW(TAG, "frame does not authenticate");
+		free(pt);
+		hs = HS_NONE;
+		app_post(EV_LINK_STATE, LINK_ERROR, app_strdup("The secure channel failed"));
+		return;
+	}
+	cJSON *j = cJSON_ParseWithLength((const char *)pt, n);
+	free(pt);
+	if (!j) return;
+	const cJSON *t = cJSON_GetObjectItemCaseSensitive(j, "t");
+	if (hs == HS_AUTH && cJSON_IsString(t) && strcmp(t->valuestring, "ready") == 0) {
+		hs = HS_ONLINE;
+		const cJSON *name = cJSON_GetObjectItemCaseSensitive(j, "name");
+		app_post(EV_LINK_STATE, LINK_ONLINE, app_strdup(cJSON_IsString(name) ? name->valuestring : "pin"));
+	}
+	app_post(EV_LINK_MSG, 0, j);
+}
+
+static void on_ws(void *arg, esp_event_base_t base, int32_t id, void *data)
+{
+	esp_websocket_event_data_t *d = data;
+	switch (id) {
+	case WEBSOCKET_EVENT_CONNECTED:
+		ESP_LOGI(TAG, "connected");
+		rx_len = 0;
+		rx_drop = false;
+		if (have_key) send_hello();
+		else send_pair();
+		break;
+	case WEBSOCKET_EVENT_DISCONNECTED:
+	case WEBSOCKET_EVENT_CLOSED:
+		hs = HS_NONE;
+		if (running) app_post(EV_LINK_STATE, LINK_OFFLINE, NULL);
+		break;
+	case WEBSOCKET_EVENT_DATA:
+		if (d->op_code == 0x08 || d->op_code == 0x09 || d->op_code == 0x0A) break;
+		if (d->payload_offset == 0) {
+			rx_op = d->op_code;
+			rx_len = 0;
+			rx_drop = d->payload_len > PROTO_MAX_FRAME;
+		}
+		if (rx_drop) break;
+		if (rx_len + d->data_len > PROTO_MAX_FRAME) {
+			rx_drop = true;
+			break;
+		}
+		memcpy(rx_buf + rx_len, d->data_ptr, d->data_len);
+		rx_len += d->data_len;
+		if (d->payload_offset + d->data_len < d->payload_len) break;
+		if (rx_op == 0x01) on_text((const char *)rx_buf, rx_len);
+		else if (rx_op == 0x02) on_binary(rx_buf, rx_len);
+		rx_len = 0;
+		break;
+	default:
+		break;
+	}
+}
+
+void link_init(void)
+{
+	mu = xSemaphoreCreateMutex();
+	rx_buf = heap_caps_malloc(PROTO_MAX_FRAME, MALLOC_CAP_SPIRAM);
+	tx_buf = heap_caps_malloc(PROTO_MAX_FRAME, MALLOC_CAP_SPIRAM);
+	load_key();
+}
+
+static char *ws_uri(const char *server)
+{
+	const char *rest = server;
+	const char *scheme = "wss://";
+	if (strncmp(server, "https://", 8) == 0) rest = server + 8;
+	else if (strncmp(server, "http://", 7) == 0) {
+		rest = server + 7;
+		scheme = "ws://";
+	}
+	size_t n = strlen(scheme) + strlen(rest) + 8;
+	char *uri = malloc(n);
+	if (!uri) return NULL;
+	snprintf(uri, n, "%s%s", scheme, rest);
+	size_t l = strlen(uri);
+	while (l > 0 && uri[l - 1] == '/') uri[--l] = 0;
+	strlcat(uri, "/pin", n);
+	return uri;
+}
+
+void link_start(const char *server)
+{
+	link_stop();
+	load_key();
+	char *uri = ws_uri(server);
+	if (!uri) return;
+	esp_websocket_client_config_t cfg = {
+		.uri = uri,
+		.buffer_size = 4096,
+		.task_stack = 8192,
+		.reconnect_timeout_ms = 3000,
+		.network_timeout_ms = 10000,
+		.ping_interval_sec = 15,
+		.pingpong_timeout_sec = 45,
+		.crt_bundle_attach = esp_crt_bundle_attach,
+		.user_agent = FW_NAME,
+	};
+	ws = esp_websocket_client_init(&cfg);
+	free(uri);
+	if (!ws) return;
+	esp_websocket_register_events(ws, WEBSOCKET_EVENT_ANY, on_ws, NULL);
+	running = true;
+	hs = HS_NONE;
+	app_post(EV_LINK_STATE, LINK_CONNECTING, NULL);
+	esp_websocket_client_start(ws);
+}
+
+void link_stop(void)
+{
+	if (!ws) return;
+	running = false;
+	esp_websocket_client_stop(ws);
+	esp_websocket_client_destroy(ws);
+	ws = NULL;
+	hs = HS_NONE;
+}
+
+bool link_online(void) { return ws && hs == HS_ONLINE; }
+
+bool link_send(const cJSON *msg)
+{
+	if (!link_online()) return false;
+	xSemaphoreTake(mu, portMAX_DELAY);
+	bool ok = seal_send(msg);
+	xSemaphoreGive(mu);
+	return ok;
+}

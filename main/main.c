@@ -1,0 +1,566 @@
+#include <ctype.h>
+#include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/queue.h"
+#include "esp_event.h"
+#include "esp_app_desc.h"
+#include "esp_timer.h"
+#include "esp_log.h"
+#include "cJSON.h"
+#include "lvgl.h"
+#include "app.h"
+#include "store.h"
+#include "proto.h"
+#include "wifi.h"
+#include "link.h"
+#include "ota.h"
+#include "ui.h"
+
+static const char *TAG = "app";
+
+typedef enum {
+	S_BOOT,
+	S_WIFI_LIST,
+	S_WIFI_JOIN,
+	S_TEXT,
+	S_LINK,
+	S_PAIRING,
+	S_CHAT,
+	S_MENU,
+	S_OTA,
+} screen_t;
+
+#define ASK_MAX 8
+
+static QueueHandle_t queue;
+static screen_t screen = S_BOOT;
+static char server[128];
+static char pending_ssid[33];
+static char *draft;
+static char pair_code[PROTO_CODE_LEN + 1];
+static bool online = false;
+static chat_state_t chat_state = CHAT_NONE;
+static int brightness;
+static cJSON *asks[ASK_MAX];
+static int ask_count = 0;
+static bool ask_shown = false;
+static struct {
+	char ver[32];
+	char url[160];
+	char sha[65];
+	size_t size;
+	bool asked;
+} update;
+static esp_timer_handle_t retry_timer;
+
+char *app_strdup(const char *s)
+{
+	if (!s) return NULL;
+	size_t n = strlen(s) + 1;
+	char *d = malloc(n);
+	if (d) memcpy(d, s, n);
+	return d;
+}
+
+void app_post(app_event_type_t type, int i, void *data)
+{
+	app_event_t ev = {.type = type, .i = i, .data = data};
+	if (xQueueSend(queue, &ev, pdMS_TO_TICKS(1000)) != pdTRUE) {
+		ESP_LOGW(TAG, "event queue full, dropped %d", type);
+		if (type == EV_LINK_MSG || type == EV_UI_ANSWER) cJSON_Delete(data);
+		else free(data);
+	}
+}
+
+static void retry_cb(void *arg) { app_post(EV_UI_MENU, MENU_RETRY, NULL); }
+
+static const char *fw(void) { return esp_app_get_description()->version; }
+
+static void send_simple(const char *type)
+{
+	cJSON *j = cJSON_CreateObject();
+	cJSON_AddStringToObject(j, "t", type);
+	link_send(j);
+	cJSON_Delete(j);
+}
+
+static const char *jstr(const cJSON *j, const char *key)
+{
+	const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, key);
+	return cJSON_IsString(v) ? v->valuestring : "";
+}
+
+/* ---------- screens ---------- */
+
+static void show_wifi_list(void)
+{
+	screen = S_WIFI_LIST;
+	ui_wifi_list(NULL);
+	wifi_scan();
+}
+
+static void show_chat(void)
+{
+	screen = S_CHAT;
+	ui_chat_state(chat_state, NULL, online);
+	ui_chat_show();
+}
+
+static void show_link(void)
+{
+	screen = S_LINK;
+	ui_status(NULL, "Connecting to Yena", server, true, "Server", MENU_SERVER, "Wi-Fi", MENU_WIFI);
+}
+
+static void show_main(void)
+{
+	if (!wifi_is_up()) {
+		screen = S_WIFI_JOIN;
+		ui_status(LV_SYMBOL_WIFI, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);
+	} else if (!server[0]) {
+		screen = S_TEXT;
+		ui_text(TEXT_SERVER, "Yena server address", "https://", false);
+	} else if (online) {
+		show_chat();
+	} else if (pair_code[0] && !link_paired()) {
+		screen = S_PAIRING;
+		ui_pairing(pair_code, server);
+	} else {
+		show_link();
+	}
+}
+
+static void show_next_ask(void)
+{
+	if (ask_shown || ask_count == 0) return;
+	cJSON *a = asks[0];
+	const char *id = jstr(a, "id");
+	if (strcmp(jstr(a, "k"), "tool") == 0) {
+		ui_ask_tool(id, jstr(a, "tool"), jstr(a, "x"), jstr(a, "d"));
+	} else {
+		ui_ask_question(id, cJSON_GetObjectItemCaseSensitive(a, "qs"));
+	}
+	ask_shown = true;
+}
+
+static void drop_ask(const char *id)
+{
+	for (int i = 0; i < ask_count; i++) {
+		if (strcmp(jstr(asks[i], "id"), id) != 0) continue;
+		if (i == 0 && ask_shown) {
+			ui_ask_close(id);
+			ask_shown = false;
+		}
+		cJSON_Delete(asks[i]);
+		memmove(&asks[i], &asks[i + 1], sizeof(cJSON *) * (ask_count - i - 1));
+		ask_count--;
+		break;
+	}
+	show_next_ask();
+}
+
+static void drop_all_asks(void)
+{
+	if (ask_shown) ui_ask_close(NULL);
+	ask_shown = false;
+	for (int i = 0; i < ask_count; i++) cJSON_Delete(asks[i]);
+	ask_count = 0;
+}
+
+/* ---------- server address ---------- */
+
+static bool normalize_server(const char *in, char *out, size_t len)
+{
+	if (!in) return false;
+	while (*in && isspace((unsigned char)*in)) in++;
+	char buf[128];
+	strlcpy(buf, in, sizeof(buf));
+	size_t n = strlen(buf);
+	while (n > 0 && (isspace((unsigned char)buf[n - 1]) || buf[n - 1] == '/')) buf[--n] = 0;
+	const char *host = buf;
+	if (strncmp(buf, "https://", 8) == 0) host = buf + 8;
+	else if (strncmp(buf, "http://", 7) == 0) host = buf + 7;
+	if (!host[0] || strchr(host, '/') || strchr(host, ' ')) return false;
+	if (host == buf) snprintf(out, len, "https://%s", buf);
+	else strlcpy(out, buf, len);
+	return true;
+}
+
+static void connect_server(void)
+{
+	online = false;
+	pair_code[0] = 0;
+	drop_all_asks();
+	link_start(server);
+}
+
+/* ---------- link messages ---------- */
+
+static void on_message(cJSON *j)
+{
+	const char *t = jstr(j, "t");
+	if (strcmp(t, "chat") == 0) {
+		const char *st = jstr(j, "state");
+		chat_state = strcmp(st, "running") == 0 ? CHAT_RUNNING : strcmp(st, "idle") == 0 ? CHAT_IDLE : CHAT_NONE;
+		const cJSON *title = cJSON_GetObjectItemCaseSensitive(j, "title");
+		ui_chat_state(chat_state, cJSON_IsString(title) ? title->valuestring : NULL, online);
+	} else if (strcmp(t, "history") == 0) {
+		ui_chat_clear();
+		const cJSON *it;
+		cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(j, "items"))
+		{
+			ui_chat_add(strcmp(jstr(it, "r"), "u") == 0, jstr(it, "x"));
+		}
+	} else if (strcmp(t, "msg") == 0) {
+		ui_chat_add(strcmp(jstr(j, "r"), "u") == 0, jstr(j, "x"));
+	} else if (strcmp(t, "delta") == 0) {
+		ui_chat_delta(jstr(j, "x"));
+	} else if (strcmp(t, "act") == 0) {
+		ui_chat_activity(jstr(j, "x"));
+	} else if (strcmp(t, "ask") == 0) {
+		if (ask_count < ASK_MAX && jstr(j, "id")[0]) {
+			asks[ask_count++] = cJSON_Duplicate(j, true);
+			show_next_ask();
+		}
+	} else if (strcmp(t, "asked") == 0) {
+		drop_ask(jstr(j, "id"));
+	} else if (strcmp(t, "err") == 0) {
+		ui_toast(jstr(j, "x"));
+	} else if (strcmp(t, "update") == 0) {
+		const char *ver = jstr(j, "ver");
+		const cJSON *size = cJSON_GetObjectItemCaseSensitive(j, "size");
+		if (!ver[0] || strcmp(ver, fw()) == 0 || !cJSON_IsNumber(size)) {
+			update.ver[0] = 0;
+			if (update.asked) ui_toast("The firmware is up to date");
+		} else {
+			strlcpy(update.ver, ver, sizeof(update.ver));
+			strlcpy(update.url, jstr(j, "url"), sizeof(update.url));
+			strlcpy(update.sha, jstr(j, "sha"), sizeof(update.sha));
+			update.size = (size_t)size->valuedouble;
+			char q[80];
+			snprintf(q, sizeof(q), "Update to %s?", update.ver);
+			if (update.asked) ui_confirm(CONFIRM_UPDATE, q, "Update");
+			else ui_toast("A firmware update is available");
+		}
+		update.asked = false;
+	}
+}
+
+static void on_link_state(link_state_t st, char *text)
+{
+	switch (st) {
+	case LINK_CONNECTING:
+		if (screen != S_CHAT && screen != S_MENU && screen != S_TEXT) show_link();
+		break;
+	case LINK_PAIRING:
+		strlcpy(pair_code, text ? text : "", sizeof(pair_code));
+		if (screen != S_TEXT && screen != S_MENU) {
+			screen = S_PAIRING;
+			ui_pairing(pair_code, server);
+		}
+		break;
+	case LINK_PAIRED:
+		pair_code[0] = 0;
+		ui_toast("Paired with Yena");
+		break;
+	case LINK_ONLINE:
+		online = true;
+		ota_confirm();
+		send_simple("sync");
+		if (screen != S_TEXT && screen != S_MENU && screen != S_OTA) show_chat();
+		else ui_chat_state(chat_state, NULL, true);
+		break;
+	case LINK_OFFLINE:
+		online = false;
+		drop_all_asks();
+		ui_chat_state(chat_state, NULL, false);
+		if (screen == S_LINK || screen == S_PAIRING) show_main();
+		break;
+	case LINK_UNPAIRED:
+		online = false;
+		ui_toast("Yena does not know this pin; pair it again");
+		esp_timer_stop(retry_timer);
+		esp_timer_start_once(retry_timer, 1500 * 1000);
+		break;
+	case LINK_ERROR:
+		online = false;
+		ui_toast(text ? text : "Connection error");
+		esp_timer_stop(retry_timer);
+		esp_timer_start_once(retry_timer, 3000 * 1000);
+		break;
+	default:
+		break;
+	}
+}
+
+/* ---------- UI events ---------- */
+
+static void on_text_done(text_purpose_t purpose, char *text)
+{
+	switch (purpose) {
+	case TEXT_WIFI_PASS:
+		screen = S_WIFI_JOIN;
+		ui_status(LV_SYMBOL_WIFI, pending_ssid, "Connecting", true, NULL, 0, NULL, 0);
+		wifi_connect(pending_ssid, text, true);
+		break;
+	case TEXT_SERVER: {
+		char next[128];
+		if (!normalize_server(text, next, sizeof(next))) {
+			ui_toast("Enter an address like https://yena.example.com");
+			ui_text(TEXT_SERVER, "Yena server address", text, false);
+			break;
+		}
+		bool changed = strcmp(next, server) != 0;
+		strlcpy(server, next, sizeof(server));
+		store_set_str("server", server);
+		if (changed && link_paired()) link_forget();
+		show_link();
+		if (wifi_is_up()) connect_server();
+		break;
+	}
+	case TEXT_MESSAGE:
+		free(draft);
+		draft = NULL;
+		if (text && text[0]) {
+			cJSON *j = cJSON_CreateObject();
+			cJSON_AddStringToObject(j, "t", "send");
+			cJSON_AddStringToObject(j, "x", text);
+			if (!link_send(j)) {
+				draft = app_strdup(text);
+				ui_toast("Not connected; the message is kept");
+			}
+			cJSON_Delete(j);
+		}
+		show_chat();
+		break;
+	case TEXT_ANSWER:
+		show_chat();
+		ui_ask_other(text);
+		break;
+	}
+}
+
+static void on_text_cancel(text_purpose_t purpose)
+{
+	switch (purpose) {
+	case TEXT_WIFI_PASS:
+		show_wifi_list();
+		break;
+	case TEXT_SERVER:
+		if (server[0]) show_main();
+		else show_wifi_list();
+		break;
+	case TEXT_MESSAGE:
+	case TEXT_ANSWER:
+		show_chat();
+		if (purpose == TEXT_ANSWER) ui_ask_resume();
+		break;
+	}
+}
+
+static void on_menu(menu_item_t item)
+{
+	switch (item) {
+	case MENU_OPEN:
+		screen = S_MENU;
+		ui_menu(fw(), update.ver, brightness);
+		break;
+	case MENU_BACK:
+	case MENU_CHAT:
+		show_main();
+		break;
+	case MENU_WIFI:
+		show_wifi_list();
+		break;
+	case MENU_SERVER:
+		screen = S_TEXT;
+		ui_text(TEXT_SERVER, "Yena server address", server[0] ? server : "https://", false);
+		break;
+	case MENU_NEW_CHAT:
+		ui_confirm(CONFIRM_NEW_CHAT, "Start a new chat?", "New chat");
+		break;
+	case MENU_UPDATE:
+		if (update.ver[0]) {
+			char q[80];
+			snprintf(q, sizeof(q), "Update to %s?", update.ver);
+			ui_confirm(CONFIRM_UPDATE, q, "Update");
+		} else if (online) {
+			update.asked = true;
+			send_simple("update?");
+			ui_toast("Checking for updates");
+		} else {
+			ui_toast("Not connected to Yena");
+		}
+		break;
+	case MENU_FORGET:
+		ui_confirm(CONFIRM_FORGET, "Forget the pairing with Yena?", "Forget");
+		break;
+	case MENU_RETRY:
+		if (wifi_is_up() && server[0]) connect_server();
+		break;
+	}
+}
+
+static void on_confirm(confirm_t what)
+{
+	switch (what) {
+	case CONFIRM_FORGET:
+		if (online) send_simple("forget");
+		link_forget();
+		connect_server();
+		break;
+	case CONFIRM_NEW_CHAT:
+		if (online) {
+			send_simple("new");
+			ui_chat_clear();
+		}
+		show_chat();
+		break;
+	case CONFIRM_UPDATE: {
+		if (!update.ver[0]) break;
+		char url[300];
+		snprintf(url, sizeof(url), "%s%s", server, update.url);
+		screen = S_OTA;
+		ui_ota(0, "Downloading");
+		ota_start(url, update.size, update.sha);
+		break;
+	}
+	}
+}
+
+static void handle(app_event_t *ev)
+{
+	switch (ev->type) {
+	case EV_UI_WIFI_PICK: {
+		const char *ssid = ev->data;
+		strlcpy(pending_ssid, ssid, sizeof(pending_ssid));
+		if (ev->i) {
+			screen = S_TEXT;
+			ui_text(TEXT_WIFI_PASS, ssid, "", true);
+		} else {
+			store_net_t nets[STORE_MAX_NETS];
+			int n = store_nets(nets, STORE_MAX_NETS);
+			const char *pass = "";
+			for (int k = 0; k < n; k++) {
+				if (strcmp(nets[k].ssid, ssid) == 0) pass = nets[k].pass;
+			}
+			screen = S_WIFI_JOIN;
+			ui_status(LV_SYMBOL_WIFI, ssid, "Connecting", true, NULL, 0, NULL, 0);
+			wifi_connect(ssid, pass, true);
+		}
+		break;
+	}
+	case EV_UI_WIFI_RESCAN:
+		show_wifi_list();
+		break;
+	case EV_UI_TEXT_DONE:
+		on_text_done((text_purpose_t)ev->i, ev->data);
+		break;
+	case EV_UI_TEXT_CANCEL:
+		on_text_cancel((text_purpose_t)ev->i);
+		break;
+	case EV_UI_ANSWER:
+		link_send(ev->data);
+		cJSON_Delete(ev->data);
+		ev->data = NULL;
+		if (ask_count > 0) {
+			ask_shown = false;
+			cJSON_Delete(asks[0]);
+			memmove(&asks[0], &asks[1], sizeof(cJSON *) * (ask_count - 1));
+			ask_count--;
+		}
+		show_next_ask();
+		break;
+	case EV_UI_MENU:
+		on_menu((menu_item_t)ev->i);
+		break;
+	case EV_UI_COMPOSE:
+		screen = S_TEXT;
+		if (ev->i == 1) ui_text(TEXT_ANSWER, "Your answer", "", false);
+		else ui_text(TEXT_MESSAGE, "Message to Yena", draft, false);
+		break;
+	case EV_UI_STOP:
+		send_simple("stop");
+		break;
+	case EV_UI_BACK:
+		show_main();
+		break;
+	case EV_UI_BRIGHTNESS:
+		brightness = ev->i;
+		store_set_i32("bright", brightness);
+		ui_brightness(brightness);
+		break;
+	case EV_UI_CONFIRM:
+		on_confirm((confirm_t)ev->i);
+		break;
+	case EV_WIFI_SCAN:
+		if (screen == S_WIFI_LIST) ui_wifi_list(ev->data);
+		break;
+	case EV_WIFI_UP:
+		ui_toast("Wi-Fi connected");
+		if (!server[0]) show_main();
+		else {
+			if (screen == S_WIFI_JOIN || screen == S_WIFI_LIST) show_link();
+			connect_server();
+		}
+		break;
+	case EV_WIFI_DOWN:
+		online = false;
+		link_stop();
+		drop_all_asks();
+		ui_chat_state(chat_state, NULL, false);
+		if (screen == S_LINK || screen == S_PAIRING) show_main();
+		break;
+	case EV_WIFI_FAIL:
+		ui_toast(ev->i == 15 || ev->i == 202 || ev->i == 204 ? "Wrong password" : "Could not connect");
+		show_wifi_list();
+		break;
+	case EV_LINK_STATE:
+		on_link_state((link_state_t)ev->i, ev->data);
+		break;
+	case EV_LINK_MSG:
+		on_message(ev->data);
+		cJSON_Delete(ev->data);
+		ev->data = NULL;
+		break;
+	case EV_OTA_PROGRESS:
+		screen = S_OTA;
+		ui_ota(ev->i, ev->i >= 100 ? "Restarting" : "Downloading");
+		break;
+	case EV_OTA_FAIL:
+		ui_toast(ev->data ? ev->data : "Update failed");
+		show_main();
+		break;
+	}
+	free(ev->data);
+}
+
+void app_main(void)
+{
+	queue = xQueueCreate(32, sizeof(app_event_t));
+	store_init();
+	ESP_ERROR_CHECK(esp_event_loop_create_default());
+	if (!proto_init()) ESP_LOGE(TAG, "libsodium init failed");
+	brightness = store_get_i32("bright", 80);
+	ui_init(brightness);
+	store_get_str("server", server, sizeof(server));
+	const esp_timer_create_args_t t = {.callback = retry_cb, .name = "link_retry"};
+	esp_timer_create(&t, &retry_timer);
+	link_init();
+	wifi_init();
+	ESP_LOGI(TAG, "yenapin %s", fw());
+
+	store_net_t nets[1];
+	if (store_nets(nets, 1) > 0) {
+		screen = S_WIFI_JOIN;
+		ui_status(LV_SYMBOL_WIFI, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);
+		wifi_auto();
+	} else {
+		show_wifi_list();
+	}
+
+	app_event_t ev;
+	for (;;) {
+		if (xQueueReceive(queue, &ev, portMAX_DELAY) == pdTRUE) handle(&ev);
+	}
+}

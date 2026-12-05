@@ -1,0 +1,65 @@
+#pragma once
+#include <stdbool.h>
+#include "cJSON.h"
+#include "wifi.h"
+
+typedef enum {
+	TEXT_WIFI_PASS,
+	TEXT_SERVER,
+	TEXT_MESSAGE,
+	TEXT_ANSWER,
+} text_purpose_t;
+
+typedef enum {
+	MENU_BACK,
+	MENU_WIFI,
+	MENU_SERVER,
+	MENU_NEW_CHAT,
+	MENU_UPDATE,
+	MENU_FORGET,
+	MENU_RETRY,
+	MENU_OPEN,
+	MENU_CHAT,
+} menu_item_t;
+
+typedef enum {
+	CONFIRM_FORGET,
+	CONFIRM_UPDATE,
+	CONFIRM_NEW_CHAT,
+} confirm_t;
+
+typedef enum {
+	CHAT_NONE,
+	CHAT_IDLE,
+	CHAT_RUNNING,
+} chat_state_t;
+
+void ui_init(int brightness);
+void ui_brightness(int pct);
+void ui_wake(void);
+
+/* Every ui_* call below takes the display lock itself: call them from the app task only. */
+void ui_status(const char *icon, const char *title, const char *text, bool spinner,
+		const char *b1, menu_item_t i1, const char *b2, menu_item_t i2);
+void ui_wifi_list(const wifi_scan_t *scan);
+void ui_text(text_purpose_t purpose, const char *title, const char *initial, bool password);
+void ui_pairing(const char *code, const char *server);
+void ui_menu(const char *fw, const char *update, int brightness);
+void ui_confirm(confirm_t what, const char *question, const char *yes);
+void ui_ota(int pct, const char *text);
+void ui_toast(const char *text);
+
+void ui_chat_show(void);
+bool ui_chat_visible(void);
+void ui_chat_clear(void);
+void ui_chat_add(bool user, const char *text);
+void ui_chat_delta(const char *text);
+void ui_chat_activity(const char *text);
+void ui_chat_state(chat_state_t state, const char *title, bool online);
+
+void ui_ask_tool(const char *id, const char *tool, const char *summary, const char *detail);
+void ui_ask_question(const char *id, const cJSON *questions);
+void ui_ask_other(const char *text);
+void ui_ask_resume(void);
+void ui_ask_close(const char *id);
+bool ui_ask_open(void);
