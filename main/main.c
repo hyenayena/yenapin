@@ -537,6 +537,9 @@ static void handle(app_event_t *ev)
 		screen = S_OTA;
 		ui_ota(ev->i, ev->i >= 100 ? "Restarting" : "Downloading");
 		break;
+	case EV_BATTERY:
+		ui_battery(battery_unpack(ev->i));
+		break;
 	case EV_OTA_FAIL:
 		ui_toast(ev->data ? ev->data : "Update failed");
 		show_main();
@@ -558,6 +561,7 @@ void app_main(void)
 	esp_timer_create(&t, &retry_timer);
 	link_init();
 	wifi_init();
+	battery_start();
 	ESP_LOGI(TAG, "yenapin %s", fw());
 
 	store_net_t nets[1];

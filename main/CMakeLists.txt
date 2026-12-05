@@ -1,7 +1,7 @@
 idf_component_register(
-	SRCS main.c store.c wifi.c proto.c link.c ota.c ui.c emoji.c
+	SRCS main.c store.c wifi.c proto.c link.c ota.c ui.c emoji.c battery.c
 	INCLUDE_DIRS .
-	REQUIRES nvs_flash esp_wifi esp_netif esp_event esp_timer esp_http_client esp_https_ota app_update esp_app_format mbedtls
+	REQUIRES esp_driver_i2c nvs_flash esp_wifi esp_netif esp_event esp_timer esp_http_client esp_https_ota app_update esp_app_format mbedtls
 	EMBED_FILES fonts/Inter-Regular.ttf fonts/Inter-SemiBold.ttf emoji/emoji.bin)
 
 idf_component_get_property(LVGL_LIB lvgl__lvgl COMPONENT_LIB)

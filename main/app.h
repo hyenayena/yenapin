@@ -22,6 +22,7 @@ typedef enum {
 	EV_LINK_MSG,         /* data: cJSON message */
 	EV_OTA_PROGRESS,     /* i: percent */
 	EV_OTA_FAIL,         /* data: reason */
+	EV_BATTERY,          /* i: battery_pack() */
 } app_event_type_t;
 
 typedef struct {

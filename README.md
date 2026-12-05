@@ -37,6 +37,10 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 - `main/link.c` the WebSocket to yena, pairing and the sealed session; `main/proto.c` the cryptography
 - `main/ota.c` the update; `main/store.c` NVS
 
+Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is polled every 15 s (`main/battery.c`): the chat screen
+shows a battery with the percent inside, filled to the level, and a bolt while USB power is in; the menu adds a line.
+Without the PMIC or a battery the indicator stays hidden.
+
 Fonts: Inter (SIL Open Font License, `main/fonts/OFL.txt`).
 Emoji: Noto Emoji images (Apache License 2.0, `main/emoji/LICENSE` and `NOTICE`), 1437 single code points at 22 px in
 `main/emoji/emoji.bin`, drawn through an LVGL image font behind every text font. Rebuild with

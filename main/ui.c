@@ -27,6 +27,7 @@ extern const uint8_t font_semibold_start[] asm("_binary_Inter_SemiBold_ttf_start
 extern const uint8_t font_semibold_end[] asm("_binary_Inter_SemiBold_ttf_end");
 
 static lv_font_t *f_small, *f_body, *f_title, *f_big, *f_key;
+static battery_t bat;
 static int bright = 80;
 static bool dimmed = false;
 
@@ -574,6 +575,10 @@ void ui_menu(const char *fw, const char *update, int brightness)
 		menu_button(list, LV_SYMBOL_REFRESH "  Check for update", MENU_UPDATE, 300, C_FAINT, C_TEXT);
 	}
 	menu_button(list, LV_SYMBOL_TRASH "  Forget pairing", MENU_FORGET, 300, C_FAINT, C_BAD);
+	if (bat.known) {
+		snprintf(buf, sizeof(buf), "Battery %d%%%s", bat.percent, bat.charging ? ", charging" : bat.power ? ", on power" : "");
+		label(list, buf, f_small, C_DIM, 0);
+	}
 	snprintf(buf, sizeof(buf), "yenapin %s", fw);
 	label(list, buf, f_small, C_DIM, 0);
 	load(s);
@@ -660,6 +665,92 @@ static lv_obj_t *round_button(lv_obj_t *parent, const char *sym, int d, uint32_t
 	return b;
 }
 
+/* ---------- battery ---------- */
+
+#define BAT_W 64
+#define BAT_H 28
+
+static lv_obj_t *bat_box, *bat_fill, *bat_text, *bat_bolt;
+
+static uint32_t bat_color(battery_t b)
+{
+	if (b.power) return C_OK;
+	if (b.percent <= 15) return C_BAD;
+	if (b.percent <= 30) return C_ACCENT;
+	return C_OK;
+}
+
+static void build_battery(lv_obj_t *parent)
+{
+	lv_obj_t *wrap = lv_obj_create(parent);
+	lv_obj_remove_style_all(wrap);
+	lv_obj_set_size(wrap, BAT_W + 5, BAT_H);
+	lv_obj_remove_flag(wrap, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_align(wrap, LV_ALIGN_TOP_MID, 0, 12);
+	lv_obj_add_flag(wrap, LV_OBJ_FLAG_HIDDEN);
+	bat_box = wrap;
+
+	lv_obj_t *body = lv_obj_create(wrap);
+	lv_obj_remove_style_all(body);
+	lv_obj_set_size(body, BAT_W, BAT_H);
+	lv_obj_set_style_radius(body, 7, 0);
+	lv_obj_set_style_border_width(body, 2, 0);
+	lv_obj_set_style_border_color(body, lv_color_hex(C_DIM), 0);
+	lv_obj_set_style_border_opa(body, LV_OPA_COVER, 0);
+	lv_obj_set_style_pad_all(body, 3, 0);
+	lv_obj_remove_flag(body, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+	lv_obj_t *nub = lv_obj_create(wrap);
+	lv_obj_remove_style_all(nub);
+	lv_obj_set_size(nub, 4, 10);
+	lv_obj_set_style_radius(nub, 2, 0);
+	lv_obj_set_style_bg_color(nub, lv_color_hex(C_DIM), 0);
+	lv_obj_set_style_bg_opa(nub, LV_OPA_COVER, 0);
+	lv_obj_align(nub, LV_ALIGN_LEFT_MID, BAT_W + 1, 0);
+
+	bat_fill = lv_obj_create(body);
+	lv_obj_remove_style_all(bat_fill);
+	lv_obj_set_height(bat_fill, lv_pct(100));
+	lv_obj_set_style_radius(bat_fill, 4, 0);
+	lv_obj_set_style_bg_opa(bat_fill, LV_OPA_60, 0);
+	lv_obj_align(bat_fill, LV_ALIGN_LEFT_MID, 0, 0);
+
+	bat_text = label(body, "", f_small, C_TEXT, 0);
+	lv_obj_align(bat_text, LV_ALIGN_CENTER, 0, 0);
+
+	bat_bolt = label(body, LV_SYMBOL_CHARGE, &lv_font_montserrat_14, C_TEXT, 0);
+	lv_obj_align(bat_bolt, LV_ALIGN_LEFT_MID, -1, 0);
+	lv_obj_add_flag(bat_bolt, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ui_battery(battery_t b)
+{
+	lock();
+	bat = b;
+	if (bat_box) {
+		if (!b.known) {
+			lv_obj_add_flag(bat_box, LV_OBJ_FLAG_HIDDEN);
+		} else {
+			char buf[8];
+			snprintf(buf, sizeof(buf), "%d%%", b.percent);
+			lv_label_set_text(bat_text, buf);
+			int inner = BAT_W - 2 * (2 + 3);
+			int w = inner * b.percent / 100;
+			lv_obj_set_width(bat_fill, w < 3 ? 3 : w);
+			lv_obj_set_style_bg_color(bat_fill, lv_color_hex(bat_color(b)), 0);
+			if (b.power) {
+				lv_obj_remove_flag(bat_bolt, LV_OBJ_FLAG_HIDDEN);
+				lv_obj_align(bat_text, LV_ALIGN_CENTER, 6, 0);
+			} else {
+				lv_obj_add_flag(bat_bolt, LV_OBJ_FLAG_HIDDEN);
+				lv_obj_align(bat_text, LV_ALIGN_CENTER, 0, 0);
+			}
+			lv_obj_remove_flag(bat_box, LV_OBJ_FLAG_HIDDEN);
+		}
+	}
+	unlock();
+}
+
 static void build_chat(void)
 {
 	chat_scr = new_screen();
@@ -668,7 +759,7 @@ static void build_chat(void)
 	lv_obj_remove_style_all(chat_list);
 	lv_obj_set_size(chat_list, SCR, SCR);
 	lv_obj_set_flex_flow(chat_list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_top(chat_list, 84, 0);
+	lv_obj_set_style_pad_top(chat_list, 92, 0);
 	lv_obj_set_style_pad_bottom(chat_list, 150, 0);
 	lv_obj_set_style_pad_hor(chat_list, 58, 0);
 	lv_obj_set_style_pad_row(chat_list, 14, 0);
@@ -684,14 +775,15 @@ static void build_chat(void)
 	lv_obj_set_width(chat_title, 220);
 	lv_label_set_long_mode(chat_title, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_style_text_align(chat_title, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_align(chat_title, LV_ALIGN_TOP_MID, 0, 30);
+	lv_obj_align(chat_title, LV_ALIGN_TOP_MID, 0, 46);
 
 	chat_dot = lv_obj_create(chat_scr);
 	lv_obj_set_size(chat_dot, 10, 10);
 	lv_obj_set_style_radius(chat_dot, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_border_width(chat_dot, 0, 0);
 	lv_obj_set_style_bg_color(chat_dot, lv_color_hex(C_BAD), 0);
-	lv_obj_align(chat_dot, LV_ALIGN_TOP_MID, 0, 16);
+	lv_obj_align(chat_dot, LV_ALIGN_TOP_MID, -(BAT_W / 2 + 18), 21);
+	build_battery(chat_scr);
 
 	lv_obj_t *fade = lv_obj_create(chat_scr);
 	lv_obj_remove_style_all(fade);

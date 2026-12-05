@@ -1,4 +1,5 @@
 #pragma once
+#include "battery.h"
 #include <stdbool.h>
 #include "cJSON.h"
 #include "wifi.h"
@@ -45,6 +46,8 @@ void ui_wifi_list(const wifi_scan_t *scan);
 void ui_text(text_purpose_t purpose, const char *title, const char *initial, bool password);
 void ui_pairing(const char *code, const char *server);
 void ui_menu(const char *fw, const char *update, int brightness);
+/* The battery on the chat screen (a can with the percent inside, a bolt while on power) and in the menu. */
+void ui_battery(battery_t b);
 void ui_confirm(confirm_t what, const char *question, const char *yes);
 void ui_ota(int pct, const char *text);
 void ui_toast(const char *text);
