@@ -485,8 +485,8 @@ void eyes_layout(eyes_layout_t layout)
 		lay_ts = 0.92f;
 		break;
 	case EYES_MINI:
-		lay_ty = 30;
-		lay_ts = 0.32f;
+		lay_ty = 24;
+		lay_ts = 0.3f;
 		break;
 	case EYES_CENTER:
 		lay_ty = 200;

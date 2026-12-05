@@ -68,15 +68,32 @@ static lv_obj_t *new_screen(void)
 	return s;
 }
 
+static void fade_exec(void *o, int32_t v) { lv_obj_set_style_opa(o, (lv_opa_t)v, 0); }
+
+/* Shows a screen at once and fades it in. LVGL's animated screen load is not used: when loads follow each other
+ * quickly it deletes whichever screen it last saw as the previous one, which can be the chat screen that is kept. */
 static void load(lv_obj_t *scr, eyes_layout_t eyes)
 {
 	screen_eyes = eyes;
 	eyes_layout(eyes);
 	lv_obj_t *old = lv_screen_active();
+	lv_anim_delete(scr, NULL);
 	lv_obj_set_style_translate_x(scr, 0, 0);
-	lv_obj_set_style_opa(scr, LV_OPA_COVER, 0);
-	if (old == scr) return;
-	lv_screen_load_anim(scr, LV_SCREEN_LOAD_ANIM_FADE_IN, 180, 0, old != NULL && old != chat_scr);
+	if (old == scr) {
+		lv_obj_set_style_opa(scr, LV_OPA_COVER, 0);
+		return;
+	}
+	lv_obj_set_style_opa(scr, LV_OPA_TRANSP, 0);
+	lv_screen_load(scr);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, scr);
+	lv_anim_set_exec_cb(&a, fade_exec);
+	lv_anim_set_values(&a, LV_OPA_TRANSP, LV_OPA_COVER);
+	lv_anim_set_duration(&a, 180);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	lv_anim_start(&a);
+	if (old && old != chat_scr) lv_obj_delete_async(old);
 }
 
 static lv_obj_t *label(lv_obj_t *parent, const char *text, const lv_font_t *font, uint32_t color, int width)
@@ -469,7 +486,7 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 		lv_obj_set_width(t, 280);
 		lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
 		lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
-		lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 52);
+		lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 50);
 	}
 
 	/* The field ends just above the rows; its width follows the circle at its top edge. */

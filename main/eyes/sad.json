@@ -6,7 +6,7 @@
 	"blink": [3, 7],
 	"wander": 0.25,
 	"keys": [
-		{"t": 0, "ease": "smooth", "open": 0.84, "w": 70, "h": 82, "r": 0.5, "tilt": -22, "top": 0.1, "bottom": 0, "gx": -0.05, "gy": 0.34, "shine": 0.95, "gap": 132},
-		{"t": 2.5, "ease": "smooth", "open": 0.8, "w": 70, "h": 84, "r": 0.5, "tilt": -24, "top": 0.12, "bottom": 0, "gx": -0.05, "gy": 0.42, "shine": 0.95, "gap": 132}
+		{"t": 0, "ease": "smooth", "open": 0.84, "w": 70, "h": 82, "r": 0.78, "tilt": -22, "top": 0.1, "bottom": 0, "gx": -0.05, "gy": 0.34, "shine": 0.95, "gap": 132},
+		{"t": 2.5, "ease": "smooth", "open": 0.8, "w": 70, "h": 84, "r": 0.8, "tilt": -24, "top": 0.12, "bottom": 0, "gx": -0.05, "gy": 0.42, "shine": 0.95, "gap": 132}
 	]
 }

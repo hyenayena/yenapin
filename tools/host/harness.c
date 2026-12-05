@@ -1,0 +1,133 @@
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "lvgl.h"
+#include "bsp/esp-bsp.h"
+#include "app.h"
+#include "ui.h"
+#include "eyes.h"
+
+static int64_t now_us;
+int64_t esp_timer_get_time(void) { return now_us; }
+uint32_t esp_random(void) { return (uint32_t)random(); }
+static uint32_t tick_cb(void) { return (uint32_t)(now_us / 1000); }
+static int depth;
+bool bsp_display_lock(uint32_t ms) { (void)ms; depth++; return true; }
+void bsp_display_unlock(void) { depth--; }
+int bsp_display_brightness_set(int pct) { (void)pct; return 0; }
+
+static uint16_t fb[466 * 466];
+static uint16_t buf[466 * 60];
+static long flushes;
+static void flush(lv_display_t *d, const lv_area_t *a, uint8_t *px)
+{
+	flushes++;
+	int w = a->x2 - a->x1 + 1;
+	uint16_t *src = (uint16_t *)px;
+	for (int y = a->y1; y <= a->y2; y++)
+		for (int x = a->x1; x <= a->x2; x++) {
+			uint16_t v = src[(y - a->y1) * w + (x - a->x1)];
+			fb[y * 466 + x] = v;
+		}
+	lv_display_flush_ready(d);
+}
+static int tx = -1, ty;
+static void touch(lv_indev_t *i, lv_indev_data_t *d)
+{
+	(void)i;
+	if (tx >= 0) {
+		d->point.x = tx;
+		d->point.y = ty;
+		d->state = LV_INDEV_STATE_PRESSED;
+	} else d->state = LV_INDEV_STATE_RELEASED;
+}
+lv_display_t *bsp_display_start(void)
+{
+	lv_init();
+	lv_tick_set_cb(tick_cb);
+	lv_display_t *d = lv_display_create(466, 466);
+	lv_display_set_buffers(d, buf, NULL, sizeof(buf), LV_DISPLAY_RENDER_MODE_PARTIAL);
+	lv_display_set_flush_cb(d, flush);
+	lv_indev_t *in = lv_indev_create();
+	lv_indev_set_type(in, LV_INDEV_TYPE_POINTER);
+	lv_indev_set_read_cb(in, touch);
+	return d;
+}
+
+typedef struct { app_event_type_t t; int i; } ev_t;
+static ev_t evs[256];
+static int nev;
+void app_post(app_event_type_t type, int i, void *data)
+{
+	if (nev < 256) evs[nev++] = (ev_t){type, i};
+	free(data);
+}
+char *app_strdup(const char *s) { return s ? strdup(s) : NULL; }
+
+static void run(int ms)
+{
+	for (int t = 0; t < ms; t += 5) {
+		now_us += 5000;
+		lv_timer_handler();
+	}
+}
+static void shot(const char *name)
+{
+	char path[64];
+	snprintf(path, sizeof(path), "%s.ppm", name);
+	FILE *f = fopen(path, "wb");
+	fprintf(f, "P6 466 466 255\n");
+	for (int i = 0; i < 466 * 466; i++) {
+		uint16_t v = fb[i];
+		unsigned char rgb[3] = {(unsigned char)((v >> 11) << 3), (unsigned char)(((v >> 5) & 63) << 2), (unsigned char)((v & 31) << 3)};
+		fwrite(rgb, 1, 3, f);
+	}
+	fclose(f);
+}
+static void step(const char *what) { printf("-- %s (flushes %ld, events %d)\n", what, flushes, nev); fflush(stdout); }
+
+static void swipe(int y)
+{
+	tx = 10; ty = y; run(40);
+	for (int x = 10; x <= 300; x += 15) { tx = x; run(20); }
+	tx = -1; run(600);
+}
+
+int main(void)
+{
+	(void)fb;
+	ui_init(60);
+	step("init"); run(300);
+	/* Boot: several status screens in quick succession, then the chat, then a status again at once. */
+	ui_status(NULL, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);
+	ui_status(NULL, "Connecting to Yena", "https://x", true, "Server", MENU_SERVER, "Wi-Fi", MENU_WIFI);
+	run(50);
+	ui_chat_show();
+	ui_status(NULL, "Connecting to Yena", "https://x", true, "Server", MENU_SERVER, "Wi-Fi", MENU_WIFI);
+	run(400);
+	ui_chat_show();
+	run(400);
+	step("boot screens");
+	for (int i = 0; i < 20; i++) { ui_status(NULL, "A", "b", i & 1, NULL, 0, NULL, 0); if (i % 3 == 0) ui_chat_show(); run(i * 7); }
+	ui_chat_show(); run(500);
+	step("status storm");
+	ui_chat_add(true, "hello 😀"); ui_chat_add(false, "hi there"); ui_chat_delta("writing"); run(300); shot("chat");
+	ui_menu("0.2.0", NULL, 60); run(300); shot("menu"); step("menu");
+	ui_emotions(); run(300); step("emotions");
+	ui_eyes_play("angry"); run(3000); shot("angry"); ui_eyes_play("sad"); run(3000); shot("sad"); ui_eyes_play("calm"); run(2000); step("emotions played");
+	swipe(233); step("swipe on emotions");
+	ui_text(TEXT_SERVER, "Yena server address", "https://", false); run(1200); shot("keyboard"); step("keyboard");
+	swipe(233); step("swipe on keyboard");
+	ui_ask_tool("a1", "Bash", "ls -la", "detail"); run(500); step("ask");
+	ui_ask_close("a1"); run(500);
+	ui_confirm(CONFIRM_FORGET, "Forget?", "Forget"); run(300); swipe(233); step("confirm swipe");
+	ui_ota(10, "Downloading"); run(100); ui_ota(20, "Downloading"); run(100); ui_ota(30, "x"); run(400); shot("ota"); step("ota");
+	ui_toast("Paired"); run(3000);
+	for (int i = 0; i < 400; i++) run(250);
+	step("100 s idle");
+	tx = 200; ty = 300; run(100); tx = -1; run(500);
+	step("wake");
+	printf("events:"); for (int i = 0; i < nev; i++) printf(" %d/%d", evs[i].t, evs[i].i); printf("\n");
+	printf("OK\n");
+	return 0;
+}

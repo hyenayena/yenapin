@@ -45,6 +45,11 @@ Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is polled every 15 s 
 shows a battery with the percent inside, filled to the level, and a bolt while USB power is in; the menu adds a line.
 Without the PMIC or a battery the indicator stays hidden.
 
+Host test: `tools/host/run.sh` (after `idf.py build`, needs clang) runs `ui.c`, `eyes.c` and `emoji.c` with the real
+LVGL on the computer under AddressSanitizer through boot, screen changes in quick succession, settings, emotions,
+keyboard, swipes, asks and an update; run it before a release. A failed LVGL check on the pin restarts it
+(`main/lv_assert_reboot.h`), so a bad update rolls back by itself instead of freezing.
+
 Fonts: Inter (SIL Open Font License, `main/fonts/OFL.txt`).
 Emoji: Noto Emoji images (Apache License 2.0, `main/emoji/LICENSE` and `NOTICE`), 1437 single code points at 22 px in
 `main/emoji/emoji.bin`, drawn through an LVGL image font behind every text font. Rebuild with
