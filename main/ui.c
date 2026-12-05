@@ -7,6 +7,7 @@
 #include "esp_log.h"
 #include "app.h"
 #include "ui.h"
+#include "emoji.h"
 
 #define SCR 466
 #define CX (SCR / 2)
@@ -42,7 +43,9 @@ static lv_font_t *ttf(bool semibold, int size, const lv_font_t *fallback)
 	const uint8_t *s = semibold ? font_semibold_start : font_regular_start;
 	const uint8_t *e = semibold ? font_semibold_end : font_regular_end;
 	lv_font_t *f = lv_tiny_ttf_create_data(s, e - s, size);
-	if (f) f->fallback = fallback;
+	if (!f) return NULL;
+	lv_font_t *emoji = emoji_font(size, fallback);
+	f->fallback = emoji ? emoji : fallback;
 	return f;
 }
 

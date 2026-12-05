@@ -38,3 +38,7 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 - `main/ota.c` the update; `main/store.c` NVS
 
 Fonts: Inter (SIL Open Font License, `main/fonts/OFL.txt`).
+Emoji: Noto Emoji images (Apache License 2.0, `main/emoji/LICENSE` and `NOTICE`), 1437 single code points at 22 px in
+`main/emoji/emoji.bin`, drawn through an LVGL image font behind every text font. Rebuild with
+`tools/emoji.py <noto-emoji checkout> [size]` (standard library only). Sequences (skin tones, ZWJ, flags, keycaps)
+are folded by yena's pin module before they are sent.

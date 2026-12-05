@@ -1,0 +1,4 @@
+emoji.bin holds images from Noto Emoji (https://github.com/googlefonts/noto-emoji, 2D/png/72 at commit
+99701e07d3d1fe1bdbcdb14964547f0fd592966f), Copyright 2013 Google LLC, licensed under the Apache License 2.0
+(LICENSE in this folder). Changes: each single code point image is scaled down to 22x22 and stored as LVGL
+RGB565A8 by tools/emoji.py.
