@@ -15,6 +15,7 @@
 #include "link.h"
 #include "ota.h"
 #include "ui.h"
+#include "eyes.h"
 
 static const char *TAG = "app";
 
@@ -28,6 +29,7 @@ typedef enum {
 	S_CHAT,
 	S_MENU,
 	S_OTA,
+	S_EYES,
 } screen_t;
 
 #define ASK_MAX 8
@@ -236,6 +238,16 @@ static void on_message(cJSON *j)
 		drop_ask(jstr(j, "id"));
 	} else if (strcmp(t, "err") == 0) {
 		ui_toast(jstr(j, "x"));
+	} else if (strcmp(t, "emotion") == 0) {
+		/* An emotion from Yena's editor (new or changed); the one chosen on the pin keeps playing. */
+		ui_eyes_define(cJSON_GetObjectItemCaseSensitive(j, "e"));
+	} else if (strcmp(t, "emotions") == 0) {
+		ui_eyes_keep(cJSON_GetObjectItemCaseSensitive(j, "names"));
+		char em[EYES_NAME + 1];
+		if (store_get_str("emote", em, sizeof(em))) ui_eyes_play(em);
+		if (screen == S_EYES) ui_emotions();
+	} else if (strcmp(t, "emote") == 0) {
+		ui_eyes_play(jstr(j, "name"));
 	} else if (strcmp(t, "update") == 0) {
 		const char *ver = jstr(j, "ver");
 		const cJSON *size = cJSON_GetObjectItemCaseSensitive(j, "size");
@@ -379,6 +391,10 @@ static void on_menu(menu_item_t item)
 	case MENU_CHAT:
 		show_main();
 		break;
+	case MENU_EMOTIONS:
+		screen = S_EYES;
+		ui_emotions();
+		break;
 	case MENU_WIFI:
 		show_wifi_list();
 		break;
@@ -493,7 +509,13 @@ static void handle(app_event_t *ev)
 		send_simple("stop");
 		break;
 	case EV_UI_BACK:
-		show_main();
+		/* A swipe from the left edge: one step back. */
+		if (screen == S_EYES) on_menu(MENU_OPEN);
+		else if (screen == S_WIFI_LIST && !wifi_is_up()) ui_toast("Pick a network first");
+		else if (screen != S_OTA && screen != S_CHAT) show_main();
+		break;
+	case EV_UI_EMOTION:
+		if (ev->data) store_set_str("emote", ev->data);
 		break;
 	case EV_UI_BRIGHTNESS:
 		brightness = ev->i;
@@ -556,6 +578,8 @@ void app_main(void)
 	if (!proto_init()) ESP_LOGE(TAG, "libsodium init failed");
 	brightness = store_get_i32("bright", 80);
 	ui_init(brightness);
+	char em[EYES_NAME + 1];
+	if (store_get_str("emote", em, sizeof(em))) ui_eyes_play(em);
 	store_get_str("server", server, sizeof(server));
 	const esp_timer_create_args_t t = {.callback = retry_cb, .name = "link_retry"};
 	esp_timer_create(&t, &retry_timer);

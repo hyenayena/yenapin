@@ -49,6 +49,9 @@ yena → pin:
 - `{"t":"ask","id":"…","k":"q","qs":[{"q":"…","h":"<header>","m":false,"o":[{"l":"<label>","d":"<description>"}]}]}`
 - `{"t":"asked","id":"…"}`: the ask was answered elsewhere or ended
 - `{"t":"err","x":"…"}`
+- `{"t":"emotion","e":{<emotion>}}`: an emotion of the eyes (yena's pin module documents the format); sent for each one after `ready` and again after an edit
+- `{"t":"emotions","names":["calm",…]}`: the emotions yena has; the pin drops other ones it got earlier (the built-in ones stay)
+- `{"t":"emote","name":"…"}`: play this emotion now (Play on pin in the editor)
 - `{"t":"update","ver":"x.y.z","size":<bytes>,"sha":"<sha256 hex>","url":"/pin/fw/<token>"}`, or `{"t":"update","ver":""}` when there is nothing newer
 
 ## Firmware updates

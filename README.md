@@ -10,6 +10,9 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - Chat: messages and answers in a scrolling column, the answer as it is written, what the chat is doing, a stop button and a spinning ring while it works.
 - Asks: a tool permission is a card with Allow and Deny; a question shows its options as buttons (multi-select with Done), Other for your own answer, Dismiss.
 - Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena.
+- Eyes: two eyes live above every screen (small over the keyboard and asks, big during an update). Emotions come from
+  yena (edited on its `/pin/eyes` page) and three are built in; Settings → Emotions plays one and keeps it.
+- Back: swipe from the left edge (the screen follows your finger); there are no Back buttons.
 - The screen dims after 30 s and turns off after 90 s without touches (AMOLED burn-in); a touch or an ask wakes it.
 
 ## First start
@@ -35,6 +38,7 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 - `main/ui.c` LVGL screens: status, Wi-Fi list, keyboard, pairing, chat, settings, asks, update progress
 - `main/wifi.c` scan, join, remembered networks, reconnects
 - `main/link.c` the WebSocket to yena, pairing and the sealed session; `main/proto.c` the cryptography
+- `main/eyes.c` the eyes: emotions (`main/eyes/*.json` built in), springs, blinks, drawing
 - `main/ota.c` the update; `main/store.c` NVS
 
 Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is polled every 15 s (`main/battery.c`): the chat screen

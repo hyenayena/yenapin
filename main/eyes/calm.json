@@ -1,0 +1,12 @@
+{
+	"v": 1,
+	"name": "calm",
+	"color": "#8ce6ff",
+	"loop": 6,
+	"blink": [2.8, 6],
+	"wander": 0.5,
+	"keys": [
+		{"t": 0, "ease": "smooth", "open": 1, "w": 72, "h": 84, "r": 0.46, "tilt": 0, "top": 0, "bottom": 0.12, "gx": 0, "gy": 0, "shine": 0.75, "gap": 128},
+		{"t": 3, "ease": "smooth", "open": 0.96, "w": 74, "h": 81, "r": 0.48, "tilt": 0, "top": 0.02, "bottom": 0.14, "gx": 0, "gy": 0.04, "shine": 0.75, "gap": 128}
+	]
+}

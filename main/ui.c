@@ -8,6 +8,7 @@
 #include "app.h"
 #include "ui.h"
 #include "emoji.h"
+#include "eyes.h"
 
 #define SCR 466
 #define CX (SCR / 2)
@@ -15,7 +16,7 @@
 #define C_BG 0x000000
 #define C_TEXT 0xF2F2F2
 #define C_DIM 0x8A8A8A
-#define C_FAINT 0x2A2A2A
+#define C_FAINT 0x1C1C1C
 #define C_ACCENT 0xFFB020
 #define C_USER 0x3A2A08
 #define C_OK 0x2FBF71
@@ -33,6 +34,12 @@ static bool dimmed = false;
 
 static lv_obj_t *chat_scr, *chat_list, *chat_live, *chat_act, *chat_title, *chat_dot, *chat_ring, *chat_stop;
 static lv_obj_t *ota_arc, *ota_label;
+static lv_obj_t *kb_scr;
+static eyes_layout_t screen_eyes = EYES_TOP;
+static lv_style_t st_anim;
+
+/* Content of a screen starts below the eyes. */
+#define TOP (EYES_TOP_BOTTOM + 4)
 
 static void lock(void) { bsp_display_lock(UINT32_MAX); }
 static void unlock(void) { bsp_display_unlock(); }
@@ -61,12 +68,15 @@ static lv_obj_t *new_screen(void)
 	return s;
 }
 
-static void load(lv_obj_t *scr)
+static void load(lv_obj_t *scr, eyes_layout_t eyes)
 {
+	screen_eyes = eyes;
+	eyes_layout(eyes);
 	lv_obj_t *old = lv_screen_active();
+	lv_obj_set_style_translate_x(scr, 0, 0);
+	lv_obj_set_style_opa(scr, LV_OPA_COVER, 0);
 	if (old == scr) return;
-	lv_screen_load(scr);
-	if (old && old != chat_scr) lv_obj_delete_async(old);
+	lv_screen_load_anim(scr, LV_SCREEN_LOAD_ANIM_FADE_IN, 180, 0, old != NULL && old != chat_scr);
 }
 
 static lv_obj_t *label(lv_obj_t *parent, const char *text, const lv_font_t *font, uint32_t color, int width)
@@ -96,6 +106,9 @@ static lv_obj_t *button(lv_obj_t *parent, const char *text, int w, int h, uint32
 	lv_obj_set_style_bg_color(b, lv_color_hex(bg), 0);
 	lv_obj_set_style_bg_color(b, lv_color_hex(C_ACCENT), LV_STATE_PRESSED);
 	lv_obj_set_style_shadow_width(b, 0, 0);
+	lv_obj_add_style(b, &st_anim, 0);
+	lv_obj_set_style_transform_width(b, -4, LV_STATE_PRESSED);
+	lv_obj_set_style_transform_height(b, -3, LV_STATE_PRESSED);
 	lv_obj_t *l = lv_label_create(b);
 	lv_label_set_text(l, text);
 	lv_obj_set_style_text_color(l, lv_color_hex(fg), 0);
@@ -110,19 +123,18 @@ static lv_obj_t *menu_button(lv_obj_t *parent, const char *text, menu_item_t ite
 	return b;
 }
 
-/* A vertical list that snaps its items to the centre of the round screen. */
+/* A vertical list below the eyes; it scrolls under nothing, so the eyes always stay clear. */
 static lv_obj_t *round_list(lv_obj_t *parent)
 {
 	lv_obj_t *c = lv_obj_create(parent);
 	lv_obj_remove_style_all(c);
-	lv_obj_set_size(c, SCR, SCR);
-	lv_obj_center(c);
+	lv_obj_set_size(c, SCR, SCR - TOP);
+	lv_obj_align(c, LV_ALIGN_TOP_MID, 0, TOP);
 	lv_obj_set_flex_flow(c, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_top(c, 150, 0);
-	lv_obj_set_style_pad_bottom(c, 150, 0);
+	lv_obj_set_style_pad_top(c, 6, 0);
+	lv_obj_set_style_pad_bottom(c, 120, 0);
 	lv_obj_set_style_pad_row(c, 12, 0);
-	lv_obj_set_scroll_snap_y(c, LV_SCROLL_SNAP_CENTER);
 	lv_obj_set_scrollbar_mode(c, LV_SCROLLBAR_MODE_OFF);
 	lv_obj_set_scroll_dir(c, LV_DIR_VER);
 	return c;
@@ -137,11 +149,13 @@ static void idle_timer_cb(lv_timer_t *t)
 	uint32_t idle = lv_display_get_inactive_time(NULL);
 	if (!dimmed && idle > 90000) {
 		dimmed = true;
+		eyes_pause(true);
 		bsp_display_brightness_set(0);
 	} else if (!dimmed && idle > 30000) {
 		bsp_display_brightness_set(bright > 10 ? 10 : bright);
 	} else if (dimmed && idle < 1000) {
 		dimmed = false;
+		eyes_pause(false);
 		apply_brightness();
 	} else if (!dimmed && idle < 1000) {
 		apply_brightness();
@@ -161,6 +175,7 @@ void ui_wake(void)
 	lock();
 	lv_display_trigger_activity(NULL);
 	dimmed = false;
+	eyes_pause(false);
 	apply_brightness();
 	unlock();
 }
@@ -180,7 +195,7 @@ void ui_toast(const char *text)
 	lock();
 	if (!toast_obj) {
 		toast_obj = lv_label_create(lv_layer_sys());
-		lv_obj_set_style_bg_color(toast_obj, lv_color_hex(0x202020), 0);
+		lv_obj_set_style_bg_color(toast_obj, lv_color_hex(C_FAINT), 0);
 		lv_obj_set_style_bg_opa(toast_obj, LV_OPA_COVER, 0);
 		lv_obj_set_style_radius(toast_obj, 18, 0);
 		lv_obj_set_style_pad_hor(toast_obj, 18, 0);
@@ -192,7 +207,7 @@ void ui_toast(const char *text)
 		lv_label_set_long_mode(toast_obj, LV_LABEL_LONG_MODE_WRAP);
 	}
 	lv_label_set_text(toast_obj, text);
-	lv_obj_align(toast_obj, LV_ALIGN_TOP_MID, 0, 64);
+	lv_obj_align(toast_obj, LV_ALIGN_TOP_MID, 0, TOP);
 	lv_obj_remove_flag(toast_obj, LV_OBJ_FLAG_HIDDEN);
 	lv_timer_create(toast_hide, 2600, NULL);
 	unlock();
@@ -210,23 +225,21 @@ void ui_status(const char *icon, const char *title, const char *text, bool spinn
 	lv_obj_set_size(col, 360, LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_row(col, 14, 0);
-	lv_obj_center(col);
-	if (spinner) {
-		lv_obj_t *sp = lv_spinner_create(col);
-		lv_obj_set_size(sp, 56, 56);
-		lv_obj_set_style_arc_color(sp, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
-		lv_obj_set_style_arc_color(sp, lv_color_hex(C_FAINT), 0);
-		lv_obj_set_style_arc_width(sp, 6, LV_PART_INDICATOR);
-		lv_obj_set_style_arc_width(sp, 6, 0);
-	} else if (icon) {
-		label(col, icon, &lv_font_montserrat_40, C_ACCENT, 0);
-	}
+	lv_obj_set_style_pad_row(col, 12, 0);
+	lv_obj_align(col, LV_ALIGN_TOP_MID, 0, TOP + 8);
+	(void)icon;
 	if (title) label(col, title, f_title, C_TEXT, 340);
 	if (text) label(col, text, f_body, C_DIM, 320);
+	if (spinner) {
+		lv_obj_t *sp = lv_spinner_create(col);
+		lv_obj_set_size(sp, 30, 30);
+		lv_obj_set_style_arc_color(sp, lv_color_hex(C_DIM), LV_PART_INDICATOR);
+		lv_obj_set_style_arc_opa(sp, LV_OPA_TRANSP, 0);
+		lv_obj_set_style_arc_width(sp, 3, LV_PART_INDICATOR);
+	}
 	if (b1) menu_button(col, b1, i1, 220, C_FAINT, C_TEXT);
 	if (b2) menu_button(col, b2, i2, 220, C_FAINT, C_TEXT);
-	load(s);
+	load(s, EYES_TOP);
 	unlock();
 }
 
@@ -245,20 +258,15 @@ void ui_wifi_list(const wifi_scan_t *scan)
 {
 	lock();
 	lv_obj_t *s = new_screen();
-	label(s, "Wi-Fi", f_title, C_ACCENT, 0);
-	lv_obj_align(lv_obj_get_child(s, 0), LV_ALIGN_TOP_MID, 0, 40);
 	lv_obj_t *list = round_list(s);
-	lv_obj_move_background(list);
+	label(list, "Wi-Fi", f_small, C_DIM, 0);
 	if (!scan) {
-		lv_obj_t *sp = lv_spinner_create(list);
-		lv_obj_set_size(sp, 56, 56);
-		lv_obj_set_style_arc_color(sp, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
 		label(list, "Looking for networks", f_body, C_DIM, 300);
 	} else {
 		if (scan->count == 0) label(list, "No networks found", f_body, C_DIM, 300);
 		for (int i = 0; i < scan->count; i++) {
 			const wifi_ap_t *ap = &scan->aps[i];
-			lv_obj_t *b = button(list, ap->ssid, 320, 64, ap->saved ? C_USER : C_FAINT, C_TEXT);
+			lv_obj_t *b = button(list, ap->ssid, 320, 60, ap->saved ? C_USER : C_FAINT, C_TEXT);
 			lv_obj_t *l = lv_obj_get_child(b, 0);
 			lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_DOTS);
 			lv_obj_set_width(l, 220);
@@ -271,7 +279,7 @@ void ui_wifi_list(const wifi_scan_t *scan)
 		lv_obj_t *r = button(list, LV_SYMBOL_REFRESH "  Rescan", 220, 60, C_BG, C_ACCENT);
 		lv_obj_add_event_cb(r, rescan_cb, LV_EVENT_CLICKED, NULL);
 	}
-	load(s);
+	load(s, EYES_TOP);
 	unlock();
 }
 
@@ -456,8 +464,13 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 	kb.layer = KB_LOWER;
 	kb.caps_once = false;
 
-	lv_obj_t *t = label(s, title, f_small, C_ACCENT, 0);
-	lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 22);
+	if (!kb.multiline) {
+		lv_obj_t *t = label(s, title, f_small, C_DIM, 0);
+		lv_obj_set_width(t, 280);
+		lv_label_set_long_mode(t, LV_LABEL_LONG_MODE_DOTS);
+		lv_obj_set_style_text_align(t, LV_TEXT_ALIGN_CENTER, 0);
+		lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 52);
+	}
 
 	/* The field ends just above the rows; its width follows the circle at its top edge. */
 	const int ta_h = kb.multiline ? 84 : 52;
@@ -467,7 +480,7 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 	kb.ta = lv_textarea_create(s);
 	lv_obj_set_size(kb.ta, ta_w, ta_h);
 	lv_obj_align(kb.ta, LV_ALIGN_TOP_MID, password ? -(eye_w + 6) / 2 : 0, ta_y);
-	lv_obj_set_style_bg_color(kb.ta, lv_color_hex(0x111111), 0);
+	lv_obj_set_style_bg_color(kb.ta, lv_color_hex(0x0C0C0C), 0);
 	lv_obj_set_style_border_color(kb.ta, lv_color_hex(C_FAINT), 0);
 	lv_obj_set_style_border_width(kb.ta, 2, 0);
 	lv_obj_set_style_radius(kb.ta, 16, 0);
@@ -478,6 +491,8 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 	lv_textarea_set_password_mode(kb.ta, password);
 	lv_textarea_set_password_show_time(kb.ta, 900);
 	lv_textarea_set_text(kb.ta, initial ? initial : "");
+	if (kb.multiline) lv_textarea_set_placeholder_text(kb.ta, title);
+	lv_obj_set_style_text_color(kb.ta, lv_color_hex(C_DIM), LV_PART_TEXTAREA_PLACEHOLDER);
 	lv_obj_add_state(kb.ta, LV_STATE_FOCUSED);
 	if (password) {
 		lv_obj_t *eye = button(s, LV_SYMBOL_EYE_OPEN, eye_w, ta_h, C_FAINT, C_DIM);
@@ -510,7 +525,8 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 	lv_obj_center(kb.preview_label);
 	lv_obj_add_flag(kb.preview, LV_OBJ_FLAG_HIDDEN);
 
-	load(s);
+	kb_scr = s;
+	load(s, EYES_MINI);
 	unlock();
 }
 
@@ -528,15 +544,14 @@ void ui_pairing(const char *code, const char *server)
 	lv_obj_set_size(col, 380, LV_SIZE_CONTENT);
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_row(col, 12, 0);
-	lv_obj_center(col);
-	label(col, "Pair with Yena", f_title, C_ACCENT, 0);
-	label(col, "In the Yena console run", f_small, C_DIM, 320);
+	lv_obj_set_style_pad_row(col, 10, 0);
+	lv_obj_align(col, LV_ALIGN_TOP_MID, 0, TOP);
+	label(col, "To pair, run in Yena", f_small, C_DIM, 320);
 	label(col, cmd, f_body, C_TEXT, 360);
 	label(col, shown, f_big, C_ACCENT, 380);
 	label(col, server, f_small, C_DIM, 300);
 	menu_button(col, "Server", MENU_SERVER, 160, C_FAINT, C_TEXT);
-	load(s);
+	load(s, EYES_TOP);
 	unlock();
 }
 
@@ -554,9 +569,9 @@ void ui_menu(const char *fw, const char *update, int brightness)
 	lock();
 	lv_obj_t *s = new_screen();
 	lv_obj_t *list = round_list(s);
-	label(list, "Settings", f_title, C_ACCENT, 0);
-	menu_button(list, LV_SYMBOL_LEFT "  Back", MENU_BACK, 300, C_FAINT, C_TEXT);
+	label(list, "Settings", f_small, C_DIM, 0);
 	menu_button(list, LV_SYMBOL_EDIT "  New chat", MENU_NEW_CHAT, 300, C_FAINT, C_TEXT);
+	menu_button(list, LV_SYMBOL_EYE_OPEN "  Emotions", MENU_EMOTIONS, 300, C_FAINT, C_TEXT);
 	menu_button(list, LV_SYMBOL_WIFI "  Wi-Fi", MENU_WIFI, 300, C_FAINT, C_TEXT);
 	menu_button(list, LV_SYMBOL_HOME "  Server", MENU_SERVER, 300, C_FAINT, C_TEXT);
 	lv_obj_t *bl = label(list, "Brightness", f_small, C_DIM, 0);
@@ -581,7 +596,63 @@ void ui_menu(const char *fw, const char *update, int brightness)
 	}
 	snprintf(buf, sizeof(buf), "yenapin %s", fw);
 	label(list, buf, f_small, C_DIM, 0);
-	load(s);
+	load(s, EYES_TOP);
+	unlock();
+}
+
+/* ---------- emotions (a test page in the settings) ---------- */
+
+static void emotion_cb(lv_event_t *e)
+{
+	lv_obj_t *b = lv_event_get_target_obj(e);
+	lv_obj_t *list = lv_obj_get_parent(b);
+	for (uint32_t i = 0; i < lv_obj_get_child_count(list); i++) {
+		lv_obj_t *c = lv_obj_get_child(list, i);
+		if (lv_obj_check_type(c, &lv_button_class)) lv_obj_set_style_bg_color(c, lv_color_hex(c == b ? C_USER : C_FAINT), 0);
+	}
+	const char *name = lv_label_get_text(lv_obj_get_child(b, 0));
+	eyes_play(name);
+	app_post(EV_UI_EMOTION, 0, app_strdup(name));
+}
+
+void ui_emotions(void)
+{
+	lock();
+	lv_obj_t *s = new_screen();
+	lv_obj_t *list = round_list(s);
+	label(list, "Emotions", f_small, C_DIM, 0);
+	const char *names[EYES_MAX];
+	int n = eyes_names(names, EYES_MAX);
+	const char *now = eyes_current();
+	for (int i = 0; i < n; i++) {
+		lv_obj_t *b = button(list, names[i], 260, 56, strcmp(names[i], now) == 0 ? C_USER : C_FAINT, C_TEXT);
+		lv_obj_add_event_cb(b, emotion_cb, LV_EVENT_CLICKED, NULL);
+	}
+	label(list, "Edit them in Yena: /pin/eyes", f_small, C_DIM, 280);
+	load(s, EYES_TOP);
+	unlock();
+}
+
+bool ui_eyes_play(const char *name)
+{
+	lock();
+	bool ok = eyes_play(name);
+	unlock();
+	return ok;
+}
+
+bool ui_eyes_define(const cJSON *json)
+{
+	lock();
+	bool ok = eyes_define(json);
+	unlock();
+	return ok;
+}
+
+void ui_eyes_keep(const cJSON *names)
+{
+	lock();
+	eyes_keep_only(names);
 	unlock();
 }
 
@@ -607,16 +678,16 @@ void ui_confirm(confirm_t what, const char *question, const char *yes)
 	lv_obj_set_size(confirm_obj, SCR, SCR);
 	lv_obj_set_style_radius(confirm_obj, LV_RADIUS_CIRCLE, 0);
 	lv_obj_set_style_bg_color(confirm_obj, lv_color_hex(C_BG), 0);
-	lv_obj_set_style_bg_opa(confirm_obj, LV_OPA_90, 0);
+	lv_obj_set_style_bg_opa(confirm_obj, LV_OPA_COVER, 0);
 	lv_obj_set_style_border_width(confirm_obj, 0, 0);
 	lv_obj_remove_flag(confirm_obj, LV_OBJ_FLAG_SCROLLABLE);
 	lv_obj_t *q = label(confirm_obj, question, f_title, C_TEXT, 320);
-	lv_obj_align(q, LV_ALIGN_CENTER, 0, -60);
+	lv_obj_align(q, LV_ALIGN_TOP_MID, 0, TOP + 10);
 	lv_obj_t *no = button(confirm_obj, "Cancel", 140, 64, C_FAINT, C_TEXT);
-	lv_obj_align(no, LV_ALIGN_CENTER, -78, 70);
+	lv_obj_align(no, LV_ALIGN_CENTER, -78, 100);
 	lv_obj_add_event_cb(no, confirm_cb, LV_EVENT_CLICKED, (void *)(intptr_t)-1);
 	lv_obj_t *ok = button(confirm_obj, yes, 140, 64, C_ACCENT, C_BG);
-	lv_obj_align(ok, LV_ALIGN_CENTER, 78, 70);
+	lv_obj_align(ok, LV_ALIGN_CENTER, 78, 100);
 	lv_obj_add_event_cb(ok, confirm_cb, LV_EVENT_CLICKED, (void *)(intptr_t)what);
 	unlock();
 }
@@ -640,11 +711,11 @@ void ui_ota(int pct, const char *text)
 		lv_obj_set_style_arc_color(ota_arc, lv_color_hex(C_FAINT), 0);
 		lv_obj_set_style_arc_width(ota_arc, 14, LV_PART_INDICATOR);
 		lv_obj_set_style_arc_width(ota_arc, 14, 0);
-		ota_label = label(s, "", f_big, C_TEXT, 0);
-		lv_obj_center(ota_label);
+		ota_label = label(s, "", f_title, C_TEXT, 0);
+		lv_obj_align(ota_label, LV_ALIGN_CENTER, 0, 70);
 		lv_obj_t *t = label(s, "", f_small, C_DIM, 200);
-		lv_obj_align(t, LV_ALIGN_CENTER, 0, 56);
-		load(s);
+		lv_obj_align(t, LV_ALIGN_CENTER, 0, 104);
+		load(s, EYES_CENTER);
 	}
 	lv_arc_set_value(ota_arc, pct);
 	lv_label_set_text_fmt(ota_label, "%d%%", pct);
@@ -759,7 +830,7 @@ static void build_chat(void)
 	lv_obj_remove_style_all(chat_list);
 	lv_obj_set_size(chat_list, SCR, SCR);
 	lv_obj_set_flex_flow(chat_list, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_style_pad_top(chat_list, 92, 0);
+	lv_obj_set_style_pad_top(chat_list, TOP + 30, 0);
 	lv_obj_set_style_pad_bottom(chat_list, 150, 0);
 	lv_obj_set_style_pad_hor(chat_list, 58, 0);
 	lv_obj_set_style_pad_row(chat_list, 14, 0);
@@ -775,7 +846,7 @@ static void build_chat(void)
 	lv_obj_set_width(chat_title, 220);
 	lv_label_set_long_mode(chat_title, LV_LABEL_LONG_MODE_DOTS);
 	lv_obj_set_style_text_align(chat_title, LV_TEXT_ALIGN_CENTER, 0);
-	lv_obj_align(chat_title, LV_ALIGN_TOP_MID, 0, 46);
+	lv_obj_align(chat_title, LV_ALIGN_TOP_MID, 0, TOP);
 
 	chat_dot = lv_obj_create(chat_scr);
 	lv_obj_set_size(chat_dot, 10, 10);
@@ -826,7 +897,7 @@ static void build_chat(void)
 void ui_chat_show(void)
 {
 	lock();
-	load(chat_scr);
+	load(chat_scr, EYES_TOP);
 	unlock();
 }
 
@@ -922,6 +993,7 @@ static struct {
 
 static void ask_destroy(void)
 {
+	if (ask.overlay) eyes_layout(screen_eyes);
 	if (ask.overlay) lv_obj_delete_async(ask.overlay);
 	ask.overlay = NULL;
 	cJSON_Delete(ask.qs);
@@ -953,6 +1025,7 @@ static lv_obj_t *ask_overlay(void)
 	lv_obj_set_style_text_color(o, lv_color_hex(C_TEXT), 0);
 	lv_obj_set_style_pad_all(o, 0, 0);
 	lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+	eyes_layout(EYES_MINI);
 	return o;
 }
 
@@ -970,14 +1043,14 @@ void ui_ask_tool(const char *id, const char *tool, const char *summary, const ch
 	strlcpy(ask.id, id, sizeof(ask.id));
 	ask.overlay = ask_overlay();
 	lv_obj_t *h = label(ask.overlay, "Allow?", f_small, C_ACCENT, 0);
-	lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 34);
+	lv_obj_align(h, LV_ALIGN_TOP_MID, 0, 54);
 	lv_obj_t *t = label(ask.overlay, tool, f_title, C_TEXT, 300);
-	lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 62);
+	lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 78);
 
 	lv_obj_t *box = lv_obj_create(ask.overlay);
 	lv_obj_remove_style_all(box);
-	lv_obj_set_size(box, 360, 196);
-	lv_obj_align(box, LV_ALIGN_TOP_MID, 0, 110);
+	lv_obj_set_size(box, 360, 186);
+	lv_obj_align(box, LV_ALIGN_TOP_MID, 0, 122);
 	lv_obj_set_flex_flow(box, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_row(box, 8, 0);
 	lv_obj_set_scrollbar_mode(box, LV_SCROLLBAR_MODE_OFF);
@@ -1046,6 +1119,7 @@ static void multi_done_cb(lv_event_t *e)
 static void other_cb(lv_event_t *e)
 {
 	lv_obj_add_flag(ask.overlay, LV_OBJ_FLAG_HIDDEN);
+	eyes_layout(screen_eyes);
 	app_post(EV_UI_COMPOSE, 1, NULL);
 }
 
@@ -1072,7 +1146,7 @@ static void question_render(void)
 	lv_obj_center(col);
 	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_flex_align(col, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_top(col, 48, 0);
+	lv_obj_set_style_pad_top(col, 56, 0);
 	lv_obj_set_style_pad_bottom(col, 90, 0);
 	lv_obj_set_style_pad_row(col, 10, 0);
 	lv_obj_set_scrollbar_mode(col, LV_SCROLLBAR_MODE_OFF);
@@ -1112,7 +1186,7 @@ static void question_render(void)
 		lv_obj_t *done = button(col, "Done", 200, 56, C_ACCENT, C_BG);
 		lv_obj_add_event_cb(done, multi_done_cb, LV_EVENT_CLICKED, NULL);
 	}
-	lv_obj_t *other = button(col, LV_SYMBOL_KEYBOARD "  Other", 200, 52, C_BG, C_ACCENT);
+	lv_obj_t *other = button(col, LV_SYMBOL_KEYBOARD "  Other", 200, 52, C_BG, C_DIM);
 	lv_obj_add_event_cb(other, other_cb, LV_EVENT_CLICKED, NULL);
 	lv_obj_t *skip = button(col, "Dismiss", 160, 48, C_BG, C_DIM);
 	lv_obj_add_event_cb(skip, dismiss_cb, LV_EVENT_CLICKED, NULL);
@@ -1141,6 +1215,7 @@ void ui_ask_other(const char *text)
 	lock();
 	if (ask.overlay && ask.qs) {
 		lv_obj_remove_flag(ask.overlay, LV_OBJ_FLAG_HIDDEN);
+		eyes_layout(EYES_MINI);
 		if (text && text[0]) question_answer(text);
 	}
 	unlock();
@@ -1149,7 +1224,10 @@ void ui_ask_other(const char *text)
 void ui_ask_resume(void)
 {
 	lock();
-	if (ask.overlay) lv_obj_remove_flag(ask.overlay, LV_OBJ_FLAG_HIDDEN);
+	if (ask.overlay) {
+		lv_obj_remove_flag(ask.overlay, LV_OBJ_FLAG_HIDDEN);
+		eyes_layout(EYES_MINI);
+	}
 	unlock();
 }
 
@@ -1162,6 +1240,124 @@ void ui_ask_close(const char *id)
 
 bool ui_ask_open(void) { return ask.id[0] != 0; }
 
+/* ---------- swipe from the left edge: back ---------- */
+
+static lv_indev_read_cb_t touch_read;
+static struct {
+	bool down, edge, engaged;
+	int x0, y0, dx;
+	lv_obj_t *target;
+} sw;
+
+/* The left edge of the round panel at height y. */
+static int edge_x(int y)
+{
+	float r = SCR / 2.0f, d = (float)(y - CX);
+	float half = r * r > d * d ? sqrtf(r * r - d * d) : 0;
+	return CX - (int)half;
+}
+
+/* What a swipe moves: the confirmation when one is open, else the screen, unless the screen has nowhere to go back. */
+static lv_obj_t *swipe_target(void)
+{
+	if (ask.id[0]) return NULL;
+	if (confirm_obj) return confirm_obj;
+	lv_obj_t *a = lv_screen_active();
+	if (a == chat_scr || (ota_arc && lv_obj_get_screen(ota_arc) == a)) return NULL;
+	return a;
+}
+
+static void slide_x(void *o, int32_t v) { lv_obj_set_style_translate_x(o, v, 0); }
+static void slide_opa(void *o, int32_t v) { lv_obj_set_style_opa(o, (lv_opa_t)v, 0); }
+
+static void slide(lv_obj_t *o, int32_t to, uint32_t ms, lv_anim_completed_cb_t done)
+{
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, o);
+	lv_anim_set_exec_cb(&a, slide_x);
+	lv_anim_set_values(&a, lv_obj_get_style_translate_x(o, 0), to);
+	lv_anim_set_duration(&a, ms);
+	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+	if (done) lv_anim_set_completed_cb(&a, done);
+	lv_anim_start(&a);
+	lv_anim_t b;
+	lv_anim_init(&b);
+	lv_anim_set_var(&b, o);
+	lv_anim_set_exec_cb(&b, slide_opa);
+	lv_anim_set_values(&b, lv_obj_get_style_opa(o, 0), to == 0 ? LV_OPA_COVER : LV_OPA_TRANSP);
+	lv_anim_set_duration(&b, ms);
+	lv_anim_start(&b);
+}
+
+static void settle_cb(lv_timer_t *t)
+{
+	lv_obj_t *a = lv_screen_active();
+	if (lv_obj_get_style_translate_x(a, 0) != 0) slide(a, 0, 220, NULL);
+	lv_timer_delete(t);
+}
+
+static void back_done(lv_anim_t *a)
+{
+	lv_obj_t *o = a->var;
+	if (o == confirm_obj) {
+		lv_obj_delete_async(confirm_obj);
+		confirm_obj = NULL;
+		return;
+	}
+	if (o == kb_scr) app_post(EV_UI_TEXT_CANCEL, kb.purpose, NULL);
+	else app_post(EV_UI_BACK, 0, NULL);
+	/* If nothing replaces the screen, bring it back. */
+	lv_timer_create(settle_cb, 700, NULL);
+}
+
+static void swipe_read(lv_indev_t *indev, lv_indev_data_t *data)
+{
+	touch_read(indev, data);
+	int x = data->point.x, y = data->point.y;
+	bool pressed = data->state == LV_INDEV_STATE_PRESSED;
+	if (pressed && !sw.down) {
+		sw.down = true;
+		sw.x0 = x;
+		sw.y0 = y;
+		sw.dx = 0;
+		sw.engaged = false;
+		sw.target = swipe_target();
+		sw.edge = sw.target && x - edge_x(y) < 36;
+		eyes_look(x, y);
+	} else if (pressed && sw.edge) {
+		int dx = x - sw.x0, dy = y - sw.y0;
+		if (!sw.engaged && dx > 16 && dx > 2 * abs(dy)) {
+			sw.engaged = true;
+			/* The press under the finger is lost, so no button fires when the swipe ends. */
+			lv_indev_wait_release(indev);
+			lv_anim_delete(sw.target, NULL);
+		}
+		if (sw.engaged) {
+			sw.dx = dx < 0 ? 0 : dx;
+			lv_obj_set_style_translate_x(sw.target, sw.dx, 0);
+			lv_obj_set_style_opa(sw.target, (lv_opa_t)(255 - LV_MIN(sw.dx, SCR) * 160 / SCR), 0);
+		}
+	} else if (!pressed && sw.down) {
+		sw.down = false;
+		if (sw.engaged) {
+			sw.engaged = false;
+			if (sw.dx > 110) slide(sw.target, SCR, 160, back_done);
+			else slide(sw.target, 0, 220, NULL);
+		}
+	}
+}
+
+static void hook_touch(void)
+{
+	for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in)) {
+		if (lv_indev_get_type(in) != LV_INDEV_TYPE_POINTER) continue;
+		touch_read = lv_indev_get_read_cb(in);
+		if (touch_read) lv_indev_set_read_cb(in, swipe_read);
+		return;
+	}
+}
+
 /* ---------- init ---------- */
 
 void ui_init(int brightness)
@@ -1169,12 +1365,19 @@ void ui_init(int brightness)
 	bsp_display_start();
 	bright = brightness;
 	lock();
+	static const lv_style_prop_t props[] = {LV_STYLE_TRANSFORM_WIDTH, LV_STYLE_TRANSFORM_HEIGHT, LV_STYLE_BG_COLOR, 0};
+	static lv_style_transition_dsc_t tr;
+	lv_style_transition_dsc_init(&tr, props, lv_anim_path_ease_out, 140, 0, NULL);
+	lv_style_init(&st_anim);
+	lv_style_set_transition(&st_anim, &tr);
 	f_small = ttf(false, 18, &lv_font_montserrat_20);
 	f_body = ttf(false, 22, &lv_font_montserrat_20);
 	f_key = ttf(false, 24, &lv_font_montserrat_20);
 	f_title = ttf(true, 28, &lv_font_montserrat_28);
 	f_big = ttf(true, 40, &lv_font_montserrat_40);
 	build_chat();
+	eyes_init();
+	hook_touch();
 	lv_timer_create(idle_timer_cb, 500, NULL);
 	unlock();
 	ui_status(NULL, "Yena pin", "Starting", true, NULL, 0, NULL, 0);

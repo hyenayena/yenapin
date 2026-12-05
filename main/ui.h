@@ -21,6 +21,7 @@ typedef enum {
 	MENU_RETRY,
 	MENU_OPEN,
 	MENU_CHAT,
+	MENU_EMOTIONS,
 } menu_item_t;
 
 typedef enum {
@@ -48,6 +49,11 @@ void ui_pairing(const char *code, const char *server);
 void ui_menu(const char *fw, const char *update, int brightness);
 /* The battery on the chat screen (a can with the percent inside, a bolt while on power) and in the menu. */
 void ui_battery(battery_t b);
+/* The emotions test page (settings): tapping one plays it and posts EV_UI_EMOTION with its name. */
+void ui_emotions(void);
+bool ui_eyes_play(const char *name);
+bool ui_eyes_define(const cJSON *json);
+void ui_eyes_keep(const cJSON *names);
 void ui_confirm(confirm_t what, const char *question, const char *yes);
 void ui_ota(int pct, const char *text);
 void ui_toast(const char *text);
