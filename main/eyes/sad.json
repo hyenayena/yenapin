@@ -1,12 +1,12 @@
 {
 	"v": 1,
 	"name": "sad",
-	"color": "#7aa8ff",
+	"color": "#ffffff",
 	"loop": 5,
 	"blink": [3, 7],
 	"wander": 0.25,
 	"keys": [
-		{"t": 0, "ease": "smooth", "open": 0.84, "w": 70, "h": 82, "r": 0.78, "tilt": -22, "top": 0.1, "bottom": 0, "gx": -0.05, "gy": 0.34, "shine": 0.95, "gap": 132},
-		{"t": 2.5, "ease": "smooth", "open": 0.8, "w": 70, "h": 84, "r": 0.8, "tilt": -24, "top": 0.12, "bottom": 0, "gx": -0.05, "gy": 0.42, "shine": 0.95, "gap": 132}
+		{"t": 0, "ease": "smooth", "open": 0.94, "w": 90, "h": 100, "r": 0.95, "tilt": -20, "top": 0.16, "bottom": 0, "gx": 0, "gy": 0.45, "shine": 1, "gap": 154, "pupil": 0.62},
+		{"t": 2.5, "ease": "smooth", "open": 0.9, "w": 90, "h": 100, "r": 0.95, "tilt": -23, "top": 0.2, "bottom": 0, "gx": 0, "gy": 0.55, "shine": 1, "gap": 154, "pupil": 0.64}
 	]
 }

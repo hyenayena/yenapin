@@ -13,7 +13,7 @@
 
 static const char *TAG = "eyes";
 
-enum { P_OPEN, P_W, P_H, P_R, P_TILT, P_TOP, P_BOTTOM, P_GX, P_GY, P_SHINE, P_GAP, P_CR, P_CG, P_CB, P_COUNT };
+enum { P_OPEN, P_W, P_H, P_R, P_TILT, P_TOP, P_BOTTOM, P_GX, P_GY, P_SHINE, P_GAP, P_PUPIL, P_CR, P_CG, P_CB, P_COUNT };
 
 typedef struct {
 	float t;
@@ -33,14 +33,14 @@ typedef struct {
 	key_t keys[MAX_KEYS];
 } emotion_t;
 
-static const float NEUTRAL[P_COUNT] = {1, 72, 84, 0.45f, 0, 0, 0, 0, 0, 0.7f, 128, 0.55f, 0.9f, 1};
-static const float LO[P_COUNT] = {0, 24, 24, 0, -40, 0, 0, -1, -1, 0, 70, 0, 0, 0};
-static const float HI[P_COUNT] = {1, 130, 150, 1, 40, 0.9f, 0.9f, 1, 1, 1, 220, 1, 1, 1};
-static const char *const FIELD[P_COUNT] = {"open", "w", "h", "r", "tilt", "top", "bottom", "gx", "gy", "shine", "gap", NULL, NULL, NULL};
+static const float NEUTRAL[P_COUNT] = {1, 92, 104, 0.9f, 0, 0, 0, 0, 0, 0.8f, 150, 0.5f, 1, 1, 1};
+static const float LO[P_COUNT] = {0, 24, 24, 0, -40, 0, 0, -1, -1, 0, 70, 0, 0, 0, 0};
+static const float HI[P_COUNT] = {1, 150, 160, 1, 40, 0.9f, 0.9f, 1, 1, 1, 240, 0.9f, 1, 1, 1};
+static const char *const FIELD[P_COUNT] = {"open", "w", "h", "r", "tilt", "top", "bottom", "gx", "gy", "shine", "gap", "pupil", NULL, NULL, NULL};
 
-/* Gaze travel at scale 1 for gx/gy = 1. */
-#define GAZE_X 44.0f
-#define GAZE_Y 30.0f
+/* A look moves the pupils inside the eyes and the eyes a little (at scale 1, for gx/gy = 1). */
+#define GAZE_X 12.0f
+#define GAZE_Y 8.0f
 
 extern const uint8_t calm_json_start[] asm("_binary_calm_json_start");
 extern const uint8_t calm_json_end[] asm("_binary_calm_json_end");
@@ -48,6 +48,8 @@ extern const uint8_t angry_json_start[] asm("_binary_angry_json_start");
 extern const uint8_t angry_json_end[] asm("_binary_angry_json_end");
 extern const uint8_t sad_json_start[] asm("_binary_sad_json_start");
 extern const uint8_t sad_json_end[] asm("_binary_sad_json_end");
+extern const uint8_t sleepy_json_start[] asm("_binary_sleepy_json_start");
+extern const uint8_t sleepy_json_end[] asm("_binary_sleepy_json_end");
 
 static emotion_t *list;
 static int count;
@@ -357,25 +359,45 @@ static void draw_eye(lv_layer_t *layer, const frame_t *f, int side)
 	r.radius = (int32_t)(f->v[P_R] * LV_MIN(w, h) / 2);
 	lv_draw_rect(layer, &r, &a);
 
-	/* A small shine high on the outer side makes them look wet and alive. */
-	float shine = f->v[P_SHINE];
-	if (shine > 0.02f && h > 18) {
-		float d = w * 0.2f;
-		float sx = ex - side * w * 0.2f, sy = ey - h * 0.22f;
-		lv_area_t sa = {(int32_t)(sx - d / 2), (int32_t)(sy - d / 2), (int32_t)(sx + d / 2), (int32_t)(sy + d / 2)};
-		lv_draw_rect_dsc_t s;
-		lv_draw_rect_dsc_init(&s);
-		s.bg_color = lv_color_white();
-		s.bg_opa = (lv_opa_t)(shine * 200);
-		s.radius = LV_RADIUS_CIRCLE;
-		lv_draw_rect(layer, &s, &sa);
-	}
-
-	/* The lids are black shapes over the eye: clip them to it so they never touch what is around the eyes. */
+	/* Pupil and lids are drawn over the eye and clipped to it, so they never touch what is around the eyes. */
 	lv_area_t clip_old = layer->_clip_area;
 	if (!intersect(&layer->_clip_area, &clip_old, &a)) {
 		layer->_clip_area = clip_old;
 		return;
+	}
+
+	/* The pupil: a black disc that looks around inside the eye (kept within an ellipse so it stays in the white),
+	 * with a light spot that makes the eye look wet and alive. It keeps its size through a blink; the blink hides it. */
+	float pd = f->v[P_PUPIL] * w;
+	if (pd > 2) {
+		float full_h = f->v[P_H] * f->s * f->v[P_OPEN];
+		float gx = f->v[P_GX], gy = f->v[P_GY];
+		float len = sqrtf(gx * gx + gy * gy);
+		if (len > 1) {
+			gx /= len;
+			gy /= len;
+		}
+		float px = ex + gx * LV_MAX(0, w - pd) * 0.42f;
+		float py = ey + gy * LV_MAX(0, full_h - pd) * 0.42f;
+		lv_area_t pa = {(int32_t)(px - pd / 2), (int32_t)(py - pd / 2), (int32_t)(px + pd / 2), (int32_t)(py + pd / 2)};
+		lv_draw_rect_dsc_t pr;
+		lv_draw_rect_dsc_init(&pr);
+		pr.bg_color = lv_color_black();
+		pr.bg_opa = LV_OPA_COVER;
+		pr.radius = LV_RADIUS_CIRCLE;
+		lv_draw_rect(layer, &pr, &pa);
+		float shine = f->v[P_SHINE];
+		if (shine > 0.02f && pd > 8) {
+			float d = pd * 0.34f;
+			float sx = px + pd * 0.18f, sy = py - pd * 0.2f;
+			lv_area_t sa = {(int32_t)(sx - d / 2), (int32_t)(sy - d / 2), (int32_t)(sx + d / 2), (int32_t)(sy + d / 2)};
+			lv_draw_rect_dsc_t s;
+			lv_draw_rect_dsc_init(&s);
+			s.bg_color = c;
+			s.bg_opa = (lv_opa_t)(clampf(shine * 1.6f, 0, 1) * 255);
+			s.radius = LV_RADIUS_CIRCLE;
+			lv_draw_rect(layer, &s, &sa);
+		}
 	}
 
 	/* Upper lid: a black cut along a line through the top, tilted so the inner corner drops (angry) or the outer
@@ -385,9 +407,22 @@ static void draw_eye(lv_layer_t *layer, const frame_t *f, int side)
 	float x0 = a.x1 - 3, x1 = a.x2 + 3;
 	float yl = top + slope * (x0 - ex), yr = top + slope * (x1 - ex);
 	if (yl > a.y1 || yr > a.y1) {
+		/* A plain block down to the higher end of the line, then one wedge: two triangles would leave a light seam
+		 * along their shared edge. */
 		float sky = a.y1 - 6;
-		triangle(layer, x0, sky, x1, sky, x1, yr);
-		triangle(layer, x0, sky, x1, yr, x0, yl);
+		float flat = floorf(LV_MIN(yl, yr));
+		if (flat > sky) {
+			lv_area_t ba = {(int32_t)x0, (int32_t)sky, (int32_t)x1, (int32_t)flat};
+			lv_draw_rect_dsc_t b;
+			lv_draw_rect_dsc_init(&b);
+			b.bg_color = lv_color_black();
+			b.bg_opa = LV_OPA_COVER;
+			lv_draw_rect(layer, &b, &ba);
+		} else {
+			flat = sky;
+		}
+		if (yl > yr) triangle(layer, x0, flat, x1, flat, x0, yl);
+		else triangle(layer, x0, flat, x1, flat, x1, yr);
 	}
 
 	/* Lower lid: a black round shape rising from below gives the soft arc of a smile. */
@@ -517,6 +552,7 @@ void eyes_init(void)
 	load_builtin(calm_json_start, calm_json_end);
 	load_builtin(angry_json_start, angry_json_end);
 	load_builtin(sad_json_start, sad_json_end);
+	load_builtin(sleepy_json_start, sleepy_json_end);
 	cur = find("calm");
 	if (cur >= 0) {
 		float start[P_COUNT];

@@ -23,7 +23,7 @@ cat > "$O/blobs.s" <<X
 X
 blob() { printf '.globl _binary_%s_start, _binary_%s_end\n_binary_%s_start: .incbin "%s"\n_binary_%s_end:\n' "$1" "$1" "$1" "$2" "$1" >> "$O/blobs.s"; }
 blob Inter_Regular_ttf "$M/fonts/Inter-Regular.ttf"; blob Inter_SemiBold_ttf "$M/fonts/Inter-SemiBold.ttf"; blob emoji_bin "$M/emoji/emoji.bin"
-for e in calm angry sad; do blob ${e}_json "$M/eyes/$e.json"; done
+for e in calm angry sad sleepy; do blob ${e}_json "$M/eyes/$e.json"; done
 export INC="-DLV_CONF_SKIP -DLV_CONF_KCONFIG_EXTERNAL_INCLUDE=\"host_sdkconfig.h\" -I$O/inc -I$T/inc -I$L -I$L/src -I$R/managed_components/espressif__cjson/cJSON -I$M"
 export SAN="-O1 -g -fsanitize=address -fno-omit-frame-pointer" O
 if [ ! -f "$O/obj/.lvgl" ]; then

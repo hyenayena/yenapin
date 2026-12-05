@@ -1,0 +1,13 @@
+{
+	"v": 1,
+	"name": "sleepy",
+	"color": "#ffffff",
+	"loop": 7,
+	"blink": [5, 10],
+	"wander": 0.2,
+	"keys": [
+		{"t": 0, "ease": "smooth", "open": 0.9, "w": 96, "h": 100, "r": 1, "tilt": 0, "top": 0.5, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.6, "gap": 150, "pupil": 0.44},
+		{"t": 3.5, "ease": "smooth", "open": 0.9, "w": 96, "h": 100, "r": 1, "tilt": 0, "top": 0.58, "bottom": 0, "gx": 0, "gy": 0.75, "shine": 0.6, "gap": 150, "pupil": 0.44},
+		{"t": 5.5, "ease": "smooth", "open": 0.9, "w": 96, "h": 100, "r": 1, "tilt": 0, "top": 0.46, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.6, "gap": 150, "pupil": 0.44}
+	]
+}
