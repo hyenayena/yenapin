@@ -159,6 +159,8 @@ static lv_obj_t *round_list(lv_obj_t *parent)
 
 /* ---------- backlight ---------- */
 
+/* Brightness is a panel command on the display's SPI bus, which LVGL's task uses for every frame: call this only with
+ * the display lock held (two tasks on the panel at once wait for each other forever). */
 static void apply_brightness(void) { bsp_display_brightness_set(dimmed ? 0 : bright); }
 
 static void idle_timer_cb(lv_timer_t *t)
@@ -1398,5 +1400,7 @@ void ui_init(int brightness)
 	lv_timer_create(idle_timer_cb, 500, NULL);
 	unlock();
 	ui_status(NULL, "Yena pin", "Starting", true, NULL, 0, NULL, 0);
+	lock();
 	apply_brightness();
+	unlock();
 }

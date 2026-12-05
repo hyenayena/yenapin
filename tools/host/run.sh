@@ -9,12 +9,12 @@ O=${1:-$R/build/host}; mkdir -p "$O/obj" "$O/inc"
 [ -f "$R/build/config/sdkconfig.h" ] || { echo "Build the firmware first (idf.py build)"; exit 1; }
 grep -vE "CONFIG_LV_OS_FREERTOS|CONFIG_LV_USE_FREERTOS|CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT|CONFIG_LV_DEF_REFR|CONFIG_LV_ASSERT_HANDLER" "$R/build/config/sdkconfig.h" > "$O/inc/host_sdkconfig.h"
 cat >> "$O/inc/host_sdkconfig.h" <<'X'
-#define CONFIG_LV_OS_NONE 1
+#define CONFIG_LV_OS_PTHREAD 1
 #define CONFIG_LV_USE_ASSERT_OBJ 1
 #define CONFIG_LV_USE_ASSERT_STYLE 1
 #define CONFIG_LV_ASSERT_HANDLER_INCLUDE <stdint.h>
 #define CONFIG_LV_ASSERT_HANDLER __builtin_trap();
-#define CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT 1
+#define CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT 2
 #define CONFIG_LV_DEF_REFR_PERIOD 33
 X
 M=$R/main
