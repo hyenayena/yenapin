@@ -1,3 +1,5 @@
+#include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "lvgl.h"
 #include "bsp/esp-bsp.h"
@@ -271,6 +273,25 @@ void ui_wifi_list(const wifi_scan_t *scan)
 
 /* ---------- keyboard ---------- */
 
+/* The widest box of height h at the top y that stays inside the round panel, margin px from the edge at its corners. */
+static int fit_w(int y, int h, int margin)
+{
+	const int r = SCR / 2;
+	int d = abs(y - r) > abs(y + h - r) ? abs(y - r) : abs(y + h - r);
+	if (d >= r - margin) return 0;
+	int half = (int)sqrtf((float)((r - margin) * (r - margin) - d * d));
+	return 2 * half;
+}
+
+static int min_i(int a, int b) { return a < b ? a : b; }
+
+/* Rows sit around the middle of the circle, where it is widest; the actions take the narrow bottom. */
+#define KB_ROW_H 52
+#define KB_ROW_GAP 6
+#define KB_ROWS_Y 146
+#define KB_ACT_H 50
+#define KB_MARGIN 6
+
 enum { KB_LOWER, KB_UPPER, KB_NUM, KB_SYM };
 
 #define K_SHIFT LV_SYMBOL_UP
@@ -401,10 +422,10 @@ static void kb_reveal_cb(lv_event_t *e)
 	lv_textarea_set_password_mode(kb.ta, !lv_textarea_get_password_mode(kb.ta));
 }
 
-static lv_obj_t *kb_row(lv_obj_t *s, int y, int w)
+static lv_obj_t *kb_row(lv_obj_t *s, int y, int cap)
 {
 	lv_obj_t *bm = lv_buttonmatrix_create(s);
-	lv_obj_set_size(bm, w, 54);
+	lv_obj_set_size(bm, min_i(cap, fit_w(y, KB_ROW_H, KB_MARGIN)), KB_ROW_H);
 	lv_obj_align(bm, LV_ALIGN_TOP_MID, 0, y);
 	lv_obj_set_style_bg_opa(bm, LV_OPA_TRANSP, 0);
 	lv_obj_set_style_border_width(bm, 0, 0);
@@ -432,11 +453,16 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 	kb.caps_once = false;
 
 	lv_obj_t *t = label(s, title, f_small, C_ACCENT, 0);
-	lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 26);
+	lv_obj_align(t, LV_ALIGN_TOP_MID, 0, 22);
 
+	/* The field ends just above the rows; its width follows the circle at its top edge. */
+	const int ta_h = kb.multiline ? 84 : 52;
+	const int ta_y = KB_ROWS_Y - 8 - ta_h;
+	const int eye_w = password ? 48 : 0;
+	const int ta_w = min_i(330, fit_w(ta_y, ta_h, KB_MARGIN)) - (password ? eye_w + 6 : 0);
 	kb.ta = lv_textarea_create(s);
-	lv_obj_set_size(kb.ta, 330, kb.multiline ? 92 : 56);
-	lv_obj_align(kb.ta, LV_ALIGN_TOP_MID, 0, kb.multiline ? 54 : 70);
+	lv_obj_set_size(kb.ta, ta_w, ta_h);
+	lv_obj_align(kb.ta, LV_ALIGN_TOP_MID, password ? -(eye_w + 6) / 2 : 0, ta_y);
 	lv_obj_set_style_bg_color(kb.ta, lv_color_hex(0x111111), 0);
 	lv_obj_set_style_border_color(kb.ta, lv_color_hex(C_FAINT), 0);
 	lv_obj_set_style_border_width(kb.ta, 2, 0);
@@ -450,22 +476,23 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 	lv_textarea_set_text(kb.ta, initial ? initial : "");
 	lv_obj_add_state(kb.ta, LV_STATE_FOCUSED);
 	if (password) {
-		lv_obj_t *eye = button(s, LV_SYMBOL_EYE_OPEN, 48, 40, C_BG, C_DIM);
-		lv_obj_align_to(eye, kb.ta, LV_ALIGN_OUT_BOTTOM_RIGHT, 0, -4);
+		lv_obj_t *eye = button(s, LV_SYMBOL_EYE_OPEN, eye_w, ta_h, C_FAINT, C_DIM);
+		lv_obj_align_to(eye, kb.ta, LV_ALIGN_OUT_RIGHT_MID, 6, 0);
 		lv_obj_add_event_cb(eye, kb_reveal_cb, LV_EVENT_CLICKED, NULL);
 	}
 
-	kb.rows[0] = kb_row(s, 158, 440);
-	kb.rows[1] = kb_row(s, 216, 412);
-	kb.rows[2] = kb_row(s, 274, 430);
-	kb.rows[3] = kb_row(s, 332, 380);
+	/* Caps keep the key sizes even: 10, 9, 9 and 5 keys. */
+	static const int caps[4] = {430, 400, 430, 400};
+	for (int r = 0; r < 4; r++) kb.rows[r] = kb_row(s, KB_ROWS_Y + r * (KB_ROW_H + KB_ROW_GAP), caps[r]);
 	kb_apply_layer();
 
-	lv_obj_t *cancel = button(s, "Cancel", 128, 54, C_FAINT, C_TEXT);
-	lv_obj_align(cancel, LV_ALIGN_TOP_MID, -70, 392);
+	const int act_y = KB_ROWS_Y + 4 * (KB_ROW_H + KB_ROW_GAP) + 2;
+	const int act_w = (fit_w(act_y, KB_ACT_H, KB_MARGIN + 4) - 10) / 2;
+	lv_obj_t *cancel = button(s, "Cancel", act_w, KB_ACT_H, C_FAINT, C_TEXT);
+	lv_obj_align(cancel, LV_ALIGN_TOP_MID, -(act_w + 10) / 2, act_y);
 	lv_obj_add_event_cb(cancel, kb_cancel_cb, LV_EVENT_CLICKED, NULL);
-	lv_obj_t *ok = button(s, purpose == TEXT_MESSAGE ? "Send" : "OK", 128, 54, C_ACCENT, C_BG);
-	lv_obj_align(ok, LV_ALIGN_TOP_MID, 70, 392);
+	lv_obj_t *ok = button(s, purpose == TEXT_MESSAGE ? "Send" : "OK", act_w, KB_ACT_H, C_ACCENT, C_BG);
+	lv_obj_align(ok, LV_ALIGN_TOP_MID, (act_w + 10) / 2, act_y);
 	lv_obj_add_event_cb(ok, kb_ok_cb, LV_EVENT_CLICKED, NULL);
 
 	kb.preview = lv_obj_create(s);
@@ -868,11 +895,11 @@ void ui_ask_tool(const char *id, const char *tool, const char *summary, const ch
 		lv_obj_set_style_text_align(d, LV_TEXT_ALIGN_LEFT, 0);
 	}
 
-	lv_obj_t *deny = button(ask.overlay, "Deny", 156, 76, C_FAINT, C_BAD);
-	lv_obj_align(deny, LV_ALIGN_TOP_MID, -84, 318);
+	lv_obj_t *deny = button(ask.overlay, "Deny", 144, 72, C_FAINT, C_BAD);
+	lv_obj_align(deny, LV_ALIGN_TOP_MID, -78, 316);
 	lv_obj_add_event_cb(deny, tool_cb, LV_EVENT_CLICKED, (void *)(intptr_t)0);
-	lv_obj_t *allow = button(ask.overlay, "Allow", 156, 76, C_OK, C_BG);
-	lv_obj_align(allow, LV_ALIGN_TOP_MID, 84, 318);
+	lv_obj_t *allow = button(ask.overlay, "Allow", 144, 72, C_OK, C_BG);
+	lv_obj_align(allow, LV_ALIGN_TOP_MID, 78, 316);
 	lv_obj_add_event_cb(allow, tool_cb, LV_EVENT_CLICKED, (void *)(intptr_t)1);
 	unlock();
 	ui_wake();
