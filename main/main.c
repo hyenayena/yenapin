@@ -90,6 +90,16 @@ static const char *jstr(const cJSON *j, const char *key)
 	return cJSON_IsString(v) ? v->valuestring : "";
 }
 
+/* The download is appended to the server address: only yena's own path, so it cannot point at another host ("@evil"). */
+static bool fw_path_ok(const char *p)
+{
+	static const char prefix[] = "/pin/fw/";
+	if (strncmp(p, prefix, sizeof(prefix) - 1) != 0 || strlen(p) != sizeof(prefix) - 1 + 32) return false;
+	for (const char *c = p + sizeof(prefix) - 1; *c; c++)
+		if (!((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'f'))) return false;
+	return true;
+}
+
 /* ---------- screens ---------- */
 
 static void show_wifi_list(void)
@@ -229,7 +239,7 @@ static void on_message(cJSON *j)
 	} else if (strcmp(t, "update") == 0) {
 		const char *ver = jstr(j, "ver");
 		const cJSON *size = cJSON_GetObjectItemCaseSensitive(j, "size");
-		if (!ver[0] || strcmp(ver, fw()) == 0 || !cJSON_IsNumber(size)) {
+		if (!ver[0] || strcmp(ver, fw()) == 0 || !cJSON_IsNumber(size) || !fw_path_ok(jstr(j, "url"))) {
 			update.ver[0] = 0;
 			if (update.asked) ui_toast("The firmware is up to date");
 		} else {

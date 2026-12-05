@@ -185,7 +185,8 @@ static void on_text(const char *s, size_t len)
 		const cJSON *c = cJSON_GetObjectItemCaseSensitive(j, "code");
 		const char *cs = cJSON_IsString(c) ? c->valuestring : "";
 		ESP_LOGW(TAG, "server error %s", cs);
-		if (strcmp(cs, "unknown-device") == 0) {
+		/* Only an answer to our hello may unpair us: a stray plaintext frame must not erase the key. */
+		if (strcmp(cs, "unknown-device") == 0 && hs == HS_HELLO_SENT) {
 			link_forget();
 			app_post(EV_LINK_STATE, LINK_UNPAIRED, NULL);
 		} else if (strcmp(cs, "expired") == 0) {
