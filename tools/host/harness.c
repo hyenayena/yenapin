@@ -126,6 +126,21 @@ int main(void)
 		}
 	}
 	if (dp) closedir(dp);
+	/* A wink closing and opening, frame by frame: no sliver of eye may stay under the ^. */
+	ui_eyes_play("calm");
+	run(1500);
+	{
+		cJSON *w = cJSON_Parse("{\"name\":\"winktest\",\"bounce\":0.75,\"loop\":2,\"keys\":[{\"t\":0,\"wink\":1},{\"t\":2,\"wink\":1}]}");
+		ui_eyes_define(w);
+		cJSON_Delete(w);
+		ui_eyes_play("winktest");
+		for (int k = 0; k < 6; k++) {
+			char nm[32];
+			run(100);
+			snprintf(nm, sizeof nm, "wink_%d", k);
+			shot(nm);
+		}
+	}
 	ui_eyes_play("calm");
 	step("emotions on the home");
 	ui_ask_tool("h1", "Bash", "ls", "d"); run(600); shot("home_ask"); ui_ask_close("h1"); run(600);

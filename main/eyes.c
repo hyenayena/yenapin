@@ -356,7 +356,10 @@ static eye_t eye_of(const frame_t *f, int side)
 	float wink = side < 0 ? LV_MAX(0, -f->v[P_WINK]) : LV_MAX(0, f->v[P_WINK]);
 	e.w = f->v[P_W] * s * e.k * (1 + f->breath * 0.5f);
 	e.full_h = f->v[P_H] * s * e.k * f->v[P_OPEN];
-	e.h = e.full_h * f->blink * (1 - wink) * (1 - f->v[P_KO]) * (1 + f->breath);
+	/* A wink or X eyes close the eye completely by three quarters of the way, so a bouncy spring hovering near 1
+	 * does not leave a thin sliver of eye under the ^ or the X. */
+	float shut = clampf(1 - wink / 0.75f, 0, 1) * clampf(1 - f->v[P_KO] / 0.75f, 0, 1);
+	e.h = e.full_h * f->blink * shut * (1 + f->breath);
 	e.ex = f->cx + f->v[P_X] * s + side * f->v[P_GAP] * s * 0.5f + f->v[P_GX] * GAZE_X * s;
 	e.ey = f->cy + f->v[P_Y] * s + f->v[P_GY] * GAZE_Y * s;
 	e.a.x1 = (int32_t)floorf(e.ex - e.w / 2);
@@ -533,7 +536,7 @@ static void draw_eye(lv_layer_t *layer, const frame_t *f, int side)
 		a.y1 = (int32_t)floorf(ey - h / 2);
 		a.y2 = (int32_t)ceilf(ey + h / 2);
 	}
-	if (h < 1 || w < 1) return;
+	if (h < 3 || w < 3) return; /* thinner than this it is only a line, not an eye */
 
 	lv_draw_rect_dsc_t r;
 	lv_draw_rect_dsc_init(&r);
