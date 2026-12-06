@@ -1,4 +1,12 @@
 #include "eyes_draw.h"
+#ifdef ESP_PLATFORM
+#include "esp_attr.h"
+/* The hot code runs from internal RAM: from flash it shares the cache with the PSRAM the images are painted into, and
+ * misses there cost more than the arithmetic. */
+#define HOT IRAM_ATTR
+#else
+#define HOT
+#endif
 #include <math.h>
 #include <stdbool.h>
 #include <string.h>
@@ -141,12 +149,12 @@ typedef struct {
 	float heart_s, heart_sq, heart_isq, heart_is, heart_hu, heart_hv, heart_hirx, heart_hiry, heart_hrmin;
 	float mk_ko, mk_wink, mk_l, mk_r, mk_ibb_x, mk_ibb_w;
 	float t_x, t_y, t_r, t_opa, t_ik;
-	float w_v0, w_v1, w_ia;
+	float w_lv; /* the water line (v), when wet */
 	float vein_w, vein[3][4], vein_ibb[3];
 	float ctint[3]; /* the white's colour as floats */
 } prep_t;
 
-static void prepare(const eye_geo_t *g, prep_t *s)
+static HOT void prepare(const eye_geo_t *g, prep_t *s)
 {
 	memset(s, 0, sizeof(*s));
 	s->g = g;
@@ -215,9 +223,7 @@ static void prepare(const eye_geo_t *g, prep_t *s)
 		s->t_ik = 1 / (0.7f * s->t_r);
 	}
 	if (g->wet > 0.01f && g->full_b > 1) {
-		s->w_v0 = g->full_b * (1 - 0.7f * g->wet);
-		s->w_v1 = s->w_v0 + g->full_b * 0.4f;
-		s->w_ia = 1 / (s->w_v1 - s->w_v0);
+		s->w_lv = g->full_b * (1 - 0.6f * g->wet);
 	}
 	if (g->veins > 0.01f) {
 		static const float V[3][4] = {{-0.97f, -0.12f, -0.6f, -0.02f}, {-0.6f, -0.02f, -0.42f, 0.16f}, {0.95f, 0.28f, 0.58f, 0.16f}};
@@ -239,7 +245,7 @@ enum { F_TEAR, F_BODY, F_VEIN0, F_VEIN1, F_VEIN2, F_WET, F_PUPIL, F_STAR, F_HL, 
 #define INNER (1u << F_VEIN0 | 1u << F_VEIN1 | 1u << F_VEIN2 | 1u << F_WET | 1u << F_PUPIL | 1u << F_STAR | 1u << F_HL)
 
 /* Which parts this eye has at all. */
-static uint32_t present(const prep_t *s)
+static HOT uint32_t present(const prep_t *s)
 {
 	const eye_geo_t *g = s->g;
 	uint32_t m = 0;
@@ -247,7 +253,7 @@ static uint32_t present(const prep_t *s)
 	if (s->body) {
 		m |= 1u << F_BODY;
 		if (s->vein_w > 0) m |= 1u << F_VEIN0 | 1u << F_VEIN1 | 1u << F_VEIN2;
-		if (s->w_ia > 0) m |= 1u << F_WET;
+		if (g->wet > 0.01f && g->full_b > 1) m |= 1u << F_WET;
 		if (s->p_round) m |= 1u << F_PUPIL;
 		if (s->star_r > 1) m |= 1u << F_STAR;
 		if (s->hl_a > 0) m |= 1u << F_HL;
@@ -262,7 +268,7 @@ static uint32_t present(const prep_t *s)
 }
 
 /* Coverage (0..1) of the parts in mask at a screen point, and their distances when d is given. */
-static void eval(const prep_t *s, float X, float Y, uint32_t mask, float *c, float *d)
+static HOT void eval(const prep_t *s, float X, float Y, uint32_t mask, float *c, float *d)
 {
 	const eye_geo_t *g = s->g;
 	float dist[F_N];
@@ -284,11 +290,8 @@ static void eval(const prep_t *s, float X, float Y, uint32_t mask, float *c, flo
 	for (int i = 0; i < 3; i++)
 		if (mask & 1u << (F_VEIN0 + i))
 			dist[F_VEIN0 + i] = sd_seg(u, v, s->vein[i][0], s->vein[i][1], s->vein[i][2], s->vein[i][3], s->vein_ibb[i]) - s->vein_w;
-	if (mask & 1u << F_WET) {
-		/* a ramp, not an edge: its "distance" is how far the point is from the ramp */
-		c[F_WET] = clamp01((v - s->w_v0) * s->w_ia);
-		dist[F_WET] = v < s->w_v0 ? s->w_v0 - v : v > s->w_v1 ? v - s->w_v1 : 0;
-	}
+	if (mask & 1u << F_WET) dist[F_WET] = s->w_lv - v; /* water below a level line: an edge like the others */
+
 	float pu = u - g->pu, pv = v - g->pv;
 	if (mask & 1u << F_PUPIL) dist[F_PUPIL] = sd_ellipse(pu, pv, s->p_irx, s->p_iry, s->p_rmin);
 	if (mask & 1u << F_STAR) dist[F_STAR] = sd_star(pu, -pv, s->star_r);
@@ -305,13 +308,13 @@ static void eval(const prep_t *s, float X, float Y, uint32_t mask, float *c, flo
 	}
 	for (int f = 0; f < F_N; f++) {
 		if (!(mask & 1u << f)) continue;
-		if (f != F_WET) c[f] = cov(dist[f]);
+		c[f] = cov(dist[f]);
 		if (d) d[f] = dist[f];
 	}
 }
 
 /* The colour from the parts' coverage. */
-static px_t compose(const prep_t *s, uint32_t has, const float *c)
+static HOT px_t compose(const prep_t *s, uint32_t has, const float *c)
 {
 	const eye_geo_t *g = s->g;
 	px_t p = {0, 0, 0, 0};
@@ -320,7 +323,7 @@ static px_t compose(const prep_t *s, uint32_t has, const float *c)
 		float k[3] = {s->ctint[0], s->ctint[1], s->ctint[2]};
 		if (has & 1u << F_VEIN0)
 			for (int i = 0; i < 3; i++) mixf(k, F_VEINC, c[F_VEIN0 + i] * g->veins * 0.85f);
-		if (has & 1u << F_WET) mixf(k, F_WATERC, c[F_WET] * 0.8f * g->wet);
+		if (has & 1u << F_WET) mixf(k, F_WATERC, c[F_WET] * 0.6f * g->wet);
 		if (has & 1u << F_PUPIL) mixf(k, F_PUPILC, c[F_PUPIL]);
 		if (has & 1u << F_STAR) mixf(k, F_STARC, c[F_STAR]);
 		if (has & 1u << F_HL) mixf(k, s->ctint, c[F_HL] * s->hl_a);
@@ -354,16 +357,27 @@ static inline uint16_t pack565(px_t p)
 eye_rect_t eye_bounds(const eye_geo_t *g)
 {
 	float c = ab(cosf(g->rot)), s = ab(sinf(g->rot));
-	float A = mx(g->a * (1 + 0.5f * ab(g->taper)), g->a * 1.1f * g->heart * 0.55f / 0.5f), B = mx(g->full_b, g->a * 1.1f * g->heart * 0.6f);
-	A = mx(A, g->mark_len + g->mark_w) + 2;
-	B = mx(B, g->mark_len + g->mark_w) + 2;
+	float A = mx(g->a * (1 + 0.5f * ab(g->taper)), g->a * 1.1f * g->heart), B = mx(g->full_b, g->a * 1.1f * g->heart * 0.6f);
+	/* the X and the ^ only while they show: a box no bigger than the eye is less to send to the screen */
+	if (g->ko > 0.02f) {
+		A = mx(A, g->mark_len * g->ko + g->mark_w);
+		B = mx(B, g->mark_len * g->ko + g->mark_w);
+	}
+	if (g->wink > 0.4f) {
+		A = mx(A, g->mark_len + g->mark_w);
+		B = mx(B, g->mark_len * 0.23f + g->mark_w);
+	}
+	A += 2;
+	B += 2;
 	float ex = c * A + s * B, ey = s * A + c * B;
 	float x1 = g->ex - ex, x2 = g->ex + ex, y1 = g->ey - ey, y2 = g->ey + ey;
 	if (g->tear > 0.02f && g->tear < 0.98f) {
-		float tr = g->a * 0.2f;
+		/* where the drop is now (as prepare() places it), not its whole path: a smaller box to send */
+		float tr = g->a * 0.2f, ty = g->ey + g->full_b * 0.6f + g->tear * g->full_b * 2.2f;
 		x1 = mn(x1, g->tear_x - tr - 2);
 		x2 = mx(x2, g->tear_x + tr + 2);
-		y2 = mx(y2, g->ey + g->full_b * 2.8f + tr + 2);
+		y1 = mn(y1, ty - 1.45f * tr - 2);
+		y2 = mx(y2, ty + tr + 2);
 	}
 	eye_rect_t r = {(int)floorf(x1), (int)floorf(y1), (int)ceilf(x2), (int)ceilf(y2)};
 	if (r.x1 < 0) r.x1 = 0;
@@ -389,7 +403,7 @@ static inline void put(const job_t *j, int x, int y, px_t c)
 	else ((uint32_t *)j->buf)[y * j->w + x] = pack(c);
 }
 
-static void fill(const job_t *j, int x0, int y0, int tw, int th, px_t c)
+static HOT void fill(const job_t *j, int x0, int y0, int tw, int th, px_t c)
 {
 	if (j->opaque) {
 		uint16_t v = pack565(c);
@@ -413,7 +427,7 @@ static void fill(const job_t *j, int x0, int y0, int tw, int th, px_t c)
 /* A square of the image. live: the parts that may cross it (the others' coverage is in c already). Parts whose edge is
  * farther from the centre than the square reaches are settled for the whole square; when none is left the square is
  * one colour, else it is split in four, down to pixels. */
-static void tile(const job_t *j, int x0, int y0, int tw, int th, int size, uint32_t live, const float *parent)
+static HOT void tile(const job_t *j, int x0, int y0, int tw, int th, int size, uint32_t live, const float *parent)
 {
 	float c[F_N], d[F_N];
 	memcpy(c, parent, sizeof(c));
@@ -423,7 +437,7 @@ static void tile(const job_t *j, int x0, int y0, int tw, int th, int size, uint3
 	for (int f = 0; f < F_N; f++) {
 		if (!(live & 1u << f)) continue;
 		if (d[f] > reach || d[f] < -reach) {
-			if (f != F_WET) c[f] = d[f] < 0 ? 1 : 0;
+			c[f] = d[f] < 0 ? 1 : 0;
 		} else {
 			still |= 1u << f;
 		}
@@ -451,15 +465,9 @@ static void tile(const job_t *j, int x0, int y0, int tw, int th, int size, uint3
 	for (int f = 0; f < F_N; f++) {
 		if (!(still & 1u << f)) continue;
 		idx[nl++] = f;
-		if (f == F_WET) {
-			d0[f] = c[f];
-			gx[f] = cR[f] - c[f];
-			gy[f] = cD[f] - c[f];
-		} else {
-			d0[f] = d[f];
-			gx[f] = dR[f] - d[f];
-			gy[f] = dD[f] - d[f];
-		}
+		d0[f] = d[f];
+		gx[f] = dR[f] - d[f];
+		gy[f] = dD[f] - d[f];
 	}
 	for (int y = 0; y < th; y++) {
 		float oy = y0 + y + 0.5f - (y0 + th * 0.5f);
@@ -468,14 +476,14 @@ static void tile(const job_t *j, int x0, int y0, int tw, int th, int size, uint3
 			for (int i = 0; i < nl; i++) {
 				int f = idx[i];
 				float v = d0[f] + gx[f] * ox + gy[f] * oy;
-				c[f] = f == F_WET ? clamp01(v) : cov(v);
+				c[f] = cov(v);
 			}
 			put(j, x0 + x, y0 + y, compose(j->s, j->has, c));
 		}
 	}
 }
 
-void eye_render(const eye_geo_t *g, void *buf, eye_rect_t rect, bool opaque)
+HOT void eye_render(const eye_geo_t *g, void *buf, eye_rect_t rect, bool opaque)
 {
 	int w = rect.x2 - rect.x1 + 1, h = rect.y2 - rect.y1 + 1;
 	if (w <= 0 || h <= 0) return;

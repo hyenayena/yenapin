@@ -22,9 +22,11 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   overshoot and spring back. Whatever a pose asks, the pair is shrunk to stay inside the round screen.
 - Drawing (`main/eyes_draw.c`): every part of an eye is a signed distance, so edges are antialiased by the distance
   itself; 16 px squares far from every edge are filled whole, the rest split down to 4 px, where each part's distance
-  is a plane through three samples. Each eye is its own image (RGB565 on the home, ARGB8888 where something lies
-  behind), redrawn only when it changed and moved without redrawing when only its place changed. About 12 ms per eye
-  on the pin.
+  is a plane through three samples (the hot code runs from IRAM). Each eye is its own image (RGB565 on the home,
+  ARGB8888 where something lies behind) with a front and a back buffer: the two eyes are painted at once by two helper
+  tasks (one per core), only when they changed (a move by whole pixels shifts the image instead), and only the pixels
+  that differ from the shown image are sent to the screen. Frames come on a fixed 30 per second schedule; big eyes on
+  the home run at about 26–30 frames a second.
 - Home: a set-up pin shows only its eyes, big, until the button (the power key, or BOOT) is pressed; the button
   toggles back, and a minute without touches returns to the eyes (not while an ask, a confirmation, the keyboard or
   an update is open). Asks come up over the eyes. The first press on a dark or dim screen only wakes it.

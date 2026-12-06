@@ -1,10 +1,16 @@
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
+#ifdef ESP_PLATFORM
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+#endif
 #include "eyes.h"
 #include "eyes_draw.h"
 #include "misc/cache/instance/lv_image_cache.h"
@@ -35,6 +41,7 @@ static const char *const FIELD[P_COUNT] = {"open", "w", "h", "r", "tilt", "top",
 					   "roll", "taper", "ph", "lidasym", "cross", "yaw", "hroll", "veins", "wet", NULL, NULL, NULL};
 
 /* A look moves the pupils inside the eyes and the eyes a little (at scale 1, for gx/gy = 1). */
+#define FRAME_US 33333
 #define GAZE_X 12.0f
 #define GAZE_Y 8.0f
 #define DEG ((float)M_PI / 180.0f)
@@ -105,8 +112,9 @@ static int64_t last_us;
 typedef struct {
 	eye_geo_t geo;
 	eye_rect_t rect; /* drawn now */
-	void *buf;
-	size_t cap; /* bytes */
+	void *buf[2]; /* front (shown) and back (being painted) */
+	size_t cap[2]; /* bytes */
+	int front;
 	lv_image_dsc_t img;
 	bool shown, opaque;
 } eye_slot_t;
@@ -523,51 +531,193 @@ static bool moved_only(const eye_geo_t *a, const eye_geo_t *b, int *dx, int *dy)
 	return true;
 }
 
-/* Paints one eye into its image when it changed (moving it is enough when only its place changed); the old and the
- * new area are redrawn. */
-static void paint(eye_slot_t *e, const eye_geo_t *g)
+/* What a frame does to one eye. */
+enum { P_NONE, P_SHIFT, P_RENDER };
+
+/* Decides what g needs against what is on the screen; for a render, gets the back buffer ready and sets rect. */
+static int plan(eye_slot_t *e, const eye_geo_t *g, eye_rect_t *rect)
 {
 	if (e->shown && e->opaque == opaque) {
 		int dx, dy;
 		if (moved_only(&e->geo, g, &dx, &dy)) {
-			if (dx == 0 && dy == 0) return;
+			if (dx == 0 && dy == 0) return P_NONE;
 			eye_rect_t r = {e->rect.x1 + dx, e->rect.y1 + dy, e->rect.x2 + dx, e->rect.y2 + dy};
 			if (r.x1 >= 0 && r.y1 >= 0 && r.x2 < LV_HOR_RES && r.y2 < LV_VER_RES) {
-				invalidate(e->rect);
-				e->rect = r;
-				e->geo = *g;
-				invalidate(r);
-				return;
+				*rect = r;
+				return P_SHIFT;
 			}
 		}
 	}
 	eye_rect_t r = eye_bounds(g);
 	int w = r.x2 - r.x1 + 1, h = r.y2 - r.y1 + 1;
-	if (e->shown) invalidate(e->rect);
-	e->geo = *g;
-	e->shown = false;
-	if (w <= 0 || h <= 0) return;
-	size_t need = (size_t)w * h * 4;
-	if (need > e->cap) {
-		void *nb = heap_caps_realloc(e->buf, need, MALLOC_CAP_SPIRAM);
-		if (!nb) return;
-		e->buf = nb;
-		e->cap = need;
+	/* An eye that still fits in its box keeps the box (when it is not much bigger): then only the pixels that differ
+	 * from the shown image go to the screen. */
+	const eye_rect_t c = e->rect;
+	if (e->shown && e->opaque == opaque && w > 0 && h > 0 && r.x1 >= c.x1 && r.y1 >= c.y1 && r.x2 <= c.x2 && r.y2 <= c.y2 &&
+	    (c.x2 - c.x1 + 1) * (c.y2 - c.y1 + 1) * 4 <= w * h * 5) {
+		r = c;
+		w = r.x2 - r.x1 + 1;
+		h = r.y2 - r.y1 + 1;
 	}
-	eye_render(g, e->buf, r, opaque);
+	if (w <= 0 || h <= 0) {
+		if (e->shown) invalidate(e->rect);
+		e->shown = false;
+		e->geo = *g;
+		return P_NONE;
+	}
+	int b = !e->front;
+	size_t need = (size_t)w * h * 4;
+	if (need > e->cap[b]) {
+		void *nb = heap_caps_realloc(e->buf[b], need, MALLOC_CAP_SPIRAM);
+		if (!nb) return P_NONE;
+		e->buf[b] = nb;
+		e->cap[b] = need;
+	}
+	*rect = r;
+	return P_RENDER;
+}
+
+/* Shows the result of plan(): the eye moved, or its back buffer (painted for g into r) becomes the image. */
+static void show(eye_slot_t *e, int what, const eye_geo_t *g, eye_rect_t r, bool opq, const eye_rect_t *diff)
+{
+	if (what == P_NONE) return;
+	if (e->shown && !diff) invalidate(e->rect);
+	e->geo = *g;
 	e->rect = r;
-	e->opaque = opaque;
-	memset(&e->img, 0, sizeof(e->img));
-	e->img.header.magic = LV_IMAGE_HEADER_MAGIC;
-	e->img.header.cf = opaque ? LV_COLOR_FORMAT_RGB565 : LV_COLOR_FORMAT_ARGB8888;
-	e->img.header.w = w;
-	e->img.header.h = h;
-	e->img.header.stride = w * (opaque ? 2 : 4);
-	e->img.data = (const uint8_t *)e->buf;
-	e->img.data_size = (uint32_t)w * h * (opaque ? 2 : 4);
-	lv_image_cache_drop(&e->img);
+	if (what == P_RENDER) {
+		int w = r.x2 - r.x1 + 1, h = r.y2 - r.y1 + 1;
+		e->front = !e->front;
+		e->opaque = opq;
+		memset(&e->img, 0, sizeof(e->img));
+		e->img.header.magic = LV_IMAGE_HEADER_MAGIC;
+		e->img.header.cf = opq ? LV_COLOR_FORMAT_RGB565 : LV_COLOR_FORMAT_ARGB8888;
+		e->img.header.w = w;
+		e->img.header.h = h;
+		e->img.header.stride = w * (opq ? 2 : 4);
+		e->img.data = (const uint8_t *)e->buf[e->front];
+		e->img.data_size = (uint32_t)w * h * (opq ? 2 : 4);
+		lv_image_cache_drop(&e->img);
+	}
 	e->shown = true;
-	invalidate(r);
+	invalidate(diff ? *diff : r);
+}
+
+/* Each eye is painted into its back buffer by its helper task (the two run on both cores), then the buffers swap; the
+ * shown image stays whole until then, and comparing the two finds the pixels to send. Helpers touch only their back
+ * buffer; LVGL calls stay in this task, which waits for them. */
+static struct {
+	int what;
+	eye_geo_t g;
+	eye_rect_t r;
+	bool opaque;
+	bool same_box;   /* the box and format of the shown image: compare with it */
+	eye_rect_t diff; /* then: what differs (empty when nothing) */
+} pend[2];
+
+/* The pixels where two images of the same box differ, in screen coordinates (empty when none). */
+static eye_rect_t changed(const void *a, const void *b, eye_rect_t r, bool opq)
+{
+	int w = r.x2 - r.x1 + 1, h = r.y2 - r.y1 + 1, bpp = opq ? 2 : 4;
+	eye_rect_t d = {LV_HOR_RES, LV_VER_RES, -1, -1};
+	for (int y = 0; y < h; y++) {
+		const uint8_t *ra = (const uint8_t *)a + (size_t)y * w * bpp, *rb = (const uint8_t *)b + (size_t)y * w * bpp;
+		if (memcmp(ra, rb, (size_t)w * bpp) == 0) continue;
+		int x0 = 0, x1 = w - 1;
+		while (x0 < d.x1 - r.x1 && memcmp(ra + x0 * bpp, rb + x0 * bpp, bpp) == 0) x0++;
+		while (x1 > d.x2 - r.x1 && memcmp(ra + x1 * bpp, rb + x1 * bpp, bpp) == 0) x1--;
+		if (r.x1 + x0 < d.x1) d.x1 = r.x1 + x0;
+		if (r.x1 + x1 > d.x2) d.x2 = r.x1 + x1;
+		if (d.y1 > r.y1 + y) d.y1 = r.y1 + y;
+		d.y2 = r.y1 + y;
+	}
+	return d;
+}
+
+/* Paints eye i's pending frame into its back buffer and, when it keeps the box, finds what changed. */
+static void render_pending(int i)
+{
+	eye_slot_t *e = &eye[i];
+	eye_render(&pend[i].g, e->buf[!e->front], pend[i].r, pend[i].opaque);
+	if (pend[i].same_box) pend[i].diff = changed(e->buf[!e->front], e->buf[e->front], pend[i].r, pend[i].opaque);
+}
+static int in_flight;
+
+#ifdef ESP_PLATFORM
+static TaskHandle_t helper[2];
+static SemaphoreHandle_t job_go[2], job_done;
+static bool no_helpers;
+
+static void helper_task(void *arg)
+{
+	int i = (int)(intptr_t)arg;
+	for (;;) {
+		xSemaphoreTake(job_go[i], portMAX_DELAY);
+		render_pending(i);
+		xSemaphoreGive(job_done);
+	}
+}
+
+static void start_helpers(void)
+{
+	job_done = xSemaphoreCreateCounting(2, 0);
+	UBaseType_t prio = uxTaskPriorityGet(NULL);
+	for (int i = 0; i < 2 && job_done; i++) {
+		job_go[i] = xSemaphoreCreateBinary();
+		if (!job_go[i] || xTaskCreate(helper_task, "eyes", 6144, (void *)(intptr_t)i, prio, &helper[i]) != pdPASS) {
+			no_helpers = true;
+			ESP_LOGW(TAG, "no helper tasks: the eyes are painted in the LVGL task");
+			return;
+		}
+	}
+	if (!job_done) no_helpers = true;
+}
+#endif
+
+/* Waits for the helpers and shows what they painted. */
+static void collect(void)
+{
+#ifdef ESP_PLATFORM
+	for (; in_flight > 0; in_flight--) xSemaphoreTake(job_done, portMAX_DELAY);
+#endif
+	for (int i = 0; i < 2; i++)
+		if (pend[i].what == P_RENDER) {
+			show(&eye[i], P_RENDER, &pend[i].g, pend[i].r, pend[i].opaque, pend[i].same_box ? &pend[i].diff : NULL);
+			pend[i].what = P_NONE;
+		}
+}
+
+/* This frame's eyes: moved ones are shifted, changed ones painted, both at once on the two cores. Painting in the
+ * background while LVGL sends the last frame was tried: the two then fight over the cores and the PSRAM, and frames
+ * got slower. */
+static void paint_both(const eye_geo_t *g)
+{
+	for (int i = 0; i < 2; i++) {
+		eye_rect_t r;
+		int what = plan(&eye[i], &g[i], &r);
+		if (what == P_SHIFT) show(&eye[i], P_SHIFT, &g[i], r, opaque, NULL);
+		if (what != P_RENDER) continue;
+		pend[i].what = P_RENDER;
+		pend[i].g = g[i];
+		pend[i].r = r;
+		pend[i].opaque = opaque;
+		const eye_slot_t *e = &eye[i];
+		pend[i].same_box = e->shown && e->opaque == opaque && memcmp(&e->rect, &r, sizeof(r)) == 0;
+	}
+#ifdef ESP_PLATFORM
+	if (!helper[0] && !no_helpers) start_helpers();
+	if (!no_helpers) {
+		for (int i = 0; i < 2; i++)
+			if (pend[i].what == P_RENDER) {
+				in_flight++;
+				xSemaphoreGive(job_go[i]);
+			}
+		collect();
+		return;
+	}
+#endif
+	for (int i = 0; i < 2; i++)
+		if (pend[i].what == P_RENDER) render_pending(i);
+	collect();
 }
 
 static void draw_cb(lv_event_t *ev)
@@ -623,6 +773,10 @@ static void tick(lv_timer_t *t)
 {
 	(void)t;
 	int64_t now = esp_timer_get_time();
+	/* 30 frames a second, on a fixed schedule (one frame late at most, never catching up in a burst) */
+	static int64_t next_frame;
+	if (now < next_frame) return;
+	next_frame = now - next_frame > FRAME_US ? now + FRAME_US : next_frame + FRAME_US;
 	float dt = clampf((now - last_us) / 1e6f, 0.001f, 0.1f);
 	last_us = now;
 	if (paused || cur < 0) return;
@@ -698,7 +852,7 @@ static void tick(lv_timer_t *t)
 	eye_rect_t r0 = eye_bounds(&g[0]), r1 = eye_bounds(&g[1]);
 	bool apart = r0.x2 < r1.x1 || r1.x2 < r0.x1 || r0.y2 < r1.y1 || r1.y2 < r0.y1;
 	opaque = home_layout && apart;
-	for (int i = 0; i < 2; i++) paint(&eye[i], &g[i]);
+	paint_both(g);
 	place_mark(&f, shake);
 }
 
@@ -773,5 +927,6 @@ void eyes_init(void)
 	mark = lv_label_create(lv_layer_sys());
 	lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_remove_flag(mark, LV_OBJ_FLAG_CLICKABLE);
-	lv_timer_create(tick, 33, NULL);
+	/* polled often, paced by tick() itself: a frame that takes long does not also push the next one back */
+	lv_timer_create(tick, 4, NULL);
 }
