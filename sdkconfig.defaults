@@ -46,3 +46,5 @@ CONFIG_LV_USE_SYSMON=n
 CONFIG_LV_USE_PERF_MONITOR=n
 CONFIG_IDF_EXPERIMENTAL_FEATURES=y
 CONFIG_LV_ASSERT_HANDLER_INCLUDE="../../../../main/lv_assert_reboot.h"
+# TLS buffers in PSRAM: two TLS sessions (the link and an update download) do not fit in internal RAM next to the UI
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y

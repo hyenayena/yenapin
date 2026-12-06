@@ -1,3 +1,4 @@
+#include "esp_heap_caps.h"
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -23,7 +24,8 @@ static volatile bool busy = false;
 
 static void fail(job_t *job, const char *why)
 {
-	ESP_LOGE(TAG, "update failed: %s", why);
+	ESP_LOGE(TAG, "update failed: %s (internal free %u, largest %u)", why, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+		 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
 	app_post(EV_OTA_FAIL, 0, app_strdup(why));
 	free(job->url);
 	free(job);
@@ -126,10 +128,15 @@ void ota_start(const char *url, size_t size, const char *sha256_hex)
 	job->url = app_strdup(url);
 	job->size = size;
 	busy = true;
+	ESP_LOGI(TAG, "update %u bytes; internal free %u, largest %u", (unsigned)size, (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+		 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL));
+	/* The stack stays in internal RAM: writing flash turns the PSRAM cache off. */
 	if (xTaskCreate(ota_task, "ota", 8192, job, 4, NULL) != pdPASS) {
+		ESP_LOGE(TAG, "no memory for the update task");
 		free(job->url);
 		free(job);
 		busy = false;
+		app_post(EV_OTA_FAIL, 0, app_strdup("Not enough memory"));
 	}
 }
 
