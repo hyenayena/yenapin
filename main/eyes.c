@@ -446,6 +446,13 @@ static void geometry(const frame_t *f, int side, eye_geo_t *g)
 	float cr = cosf(g->rot), sr = sinf(g->rot);
 	g->pu = cr * ox + sr * oy;
 	g->pv = -sr * ox + cr * oy;
+	/* The pupil never sinks into the lower lid, wherever the eyes look (a touch low on the screen included). */
+	if (g->bottom > 0.01f && g->full_b > 1) {
+		float rx = 1.5f * g->a, ry = 1.2f * g->full_b, x = g->pu / rx;
+		float lid = g->full_b - g->bottom * 2 * g->full_b + ry - ry * sqrtf(fmaxf(0, 1 - x * x));
+		float lowest = lid - g->pry * 1.15f;
+		if (g->pv > lowest) g->pv = fmaxf(lowest, -g->full_b);
+	}
 	g->shine = v[P_SHINE];
 	g->heart = v[P_HEART];
 	g->star = v[P_STAR];
