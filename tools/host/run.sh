@@ -31,7 +31,7 @@ if [ ! -f "$O/obj/.lvgl" ]; then
 	clang $SAN -w $INC -c "$R/managed_components/espressif__cjson/cJSON/cJSON.c" -o "$O/obj/cjson.o"
 	touch "$O/obj/.lvgl"
 fi
-for f in ui eyes emoji; do clang $SAN -Wall -Wno-unused-function -Wno-unused-variable $INC -c "$M/$f.c" -o "$O/obj/m_$f.o"; done
+for f in ui eyes eyes_draw emoji; do clang $SAN -Wall -Wno-unused-function -Wno-unused-variable $INC -c "$M/$f.c" -o "$O/obj/m_$f.o"; done
 clang $SAN -w $INC -c "$T/harness.c" -o "$O/obj/harness.o"
 clang -c "$O/blobs.s" -o "$O/obj/blobs.o"
 clang $SAN "$O"/obj/*.o -o "$O/harness" -lm

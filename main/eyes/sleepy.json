@@ -7,23 +7,23 @@
 	"bounce": 0.4,
 	"loop": 6,
 	"keys": [
-		{"t": 0, "ease": "smooth", "open": 1, "w": 100, "h": 116, "r": 1, "tilt": 0, "top": 0.5, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": 4, "x": 0, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0},
-		{"t": 2.5, "ease": "smooth", "open": 1, "w": 100, "h": 116, "r": 1, "tilt": 0, "top": 0.62, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": 10, "x": 0, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0},
-		{"t": 3.6, "ease": "smooth", "open": 0.85, "w": 100, "h": 116, "r": 1, "tilt": 0, "top": 0.86, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": 18, "x": 0, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0},
-		{"t": 4, "ease": "smooth", "open": 1, "w": 100, "h": 116, "r": 1, "tilt": 0, "top": 0.4, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": 0, "x": 0, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0}
+		{"t": 0, "w": 122, "h": 124, "r": 1, "tilt": -3, "top": 0.5, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": 4, "hroll": 5},
+		{"t": 2.5, "w": 122, "h": 124, "r": 1, "tilt": -3, "top": 0.66, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": 10, "hroll": 8},
+		{"t": 3.6, "open": 0.85, "w": 122, "h": 124, "r": 1, "tilt": -3, "top": 0.88, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": 20, "hroll": 12},
+		{"t": 4, "w": 122, "h": 124, "r": 1, "tilt": -3, "top": 0.36, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "hroll": 5}
 	],
 	"more": [
 		{"loop": 4, "keys": [
-			{"t": 0, "ease": "smooth", "open": 1, "w": 100, "h": 116, "r": 1, "tilt": 0, "top": 0.5, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": 4, "x": 0, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0},
-			{"t": 0.8, "ease": "smooth", "open": 1, "w": 112, "h": 100, "r": 1, "tilt": 0, "top": 0.8, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": -4, "x": 0, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0},
-			{"t": 2, "ease": "smooth", "open": 1, "w": 112, "h": 100, "r": 1, "tilt": 0, "top": 0.8, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": -4, "x": 0, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0},
-			{"t": 2.6, "ease": "smooth", "open": 1, "w": 100, "h": 116, "r": 1, "tilt": 0, "top": 0.55, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": 4, "x": 0, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0}
+			{"t": 0, "w": 122, "h": 124, "r": 1, "tilt": -3, "top": 0.5, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": 4, "hroll": 5},
+			{"t": 0.8, "w": 126, "h": 132, "r": 1, "tilt": -3, "top": 0.2, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": -6, "hroll": 5},
+			{"t": 1.2, "w": 126, "h": 132, "r": 1, "tilt": -3, "top": 0.2, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": -6, "hroll": 5},
+			{"t": 2.6, "w": 122, "h": 124, "r": 1, "tilt": -3, "top": 0.6, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": 4, "hroll": 5}
 		]},
 		{"loop": 6, "keys": [
-			{"t": 0, "ease": "smooth", "open": 1, "w": 100, "h": 116, "r": 1, "tilt": 0, "top": 0.5, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": 4, "x": 0, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0},
-			{"t": 2, "ease": "smooth", "open": 1, "w": 100, "h": 116, "r": 1, "tilt": 0, "top": 0.7, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": 14, "x": -14, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0},
-			{"t": 4, "ease": "smooth", "open": 1, "w": 100, "h": 116, "r": 1, "tilt": 0, "top": 0.7, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": 14, "x": 14, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0},
-			{"t": 5, "ease": "smooth", "open": 1, "w": 100, "h": 116, "r": 1, "tilt": 0, "top": 0.5, "bottom": 0, "gx": 0, "gy": 0.7, "shine": 0.9, "gap": 150, "pupil": 0.46, "y": 4, "x": 0, "asym": 0, "wink": 0, "heart": 0, "star": 0, "ko": 0, "tear": 0, "shake": 0}
+			{"t": 0, "w": 122, "h": 124, "r": 1, "tilt": -3, "top": 0.5, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": 4, "hroll": 5},
+			{"t": 2, "w": 122, "h": 124, "r": 1, "tilt": -3, "top": 0.66, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": 14, "x": -14, "hroll": -8},
+			{"t": 4, "w": 122, "h": 124, "r": 1, "tilt": -3, "top": 0.66, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": 14, "x": 14, "hroll": 8},
+			{"t": 5.2, "w": 122, "h": 124, "r": 1, "tilt": -3, "top": 0.5, "gy": 0.45, "shine": 0.9, "gap": 156, "pupil": 0.44, "y": 4, "hroll": 5}
 		]}
 	]
 }

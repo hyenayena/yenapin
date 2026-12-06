@@ -11,12 +11,20 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - Asks: a tool permission is a card with Allow and Deny; a question shows its options as buttons (multi-select with Done), Other for your own answer, Dismiss.
 - Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena.
 - Eyes: two eyes live above every screen (small over the keyboard and asks, big during an update). Emotions come from
-  yena (edited on its `/pin/eyes` page) and three are built in; Settings → Emotions plays one and keeps it.
+  yena (edited on its `/pin/eyes` page, up to 64) and four are built in; Settings → Emotions plays one and keeps it.
 - Cartoon eyes: an emotion has up to three animations (`loop`/`keys`, then `more`), played in a random order one
   loop at a time. Besides the shape a pose can move the pair (`x`, `y`), make one eye bigger (`asym`), wink (`wink`,
   drawn as ^), turn the eyes into hearts (`heart`) or the pupils into gold stars (`star`), cross the eyes out (`ko`),
-  run a tear (`tear` 0→1 over a key span) and shake; `bounce` makes the springs overshoot and spring back. Whatever a
-  pose asks, the pair is shrunk to stay inside the round screen.
+  run a tear (`tear` 0→1 over a key span) and shake; it can turn each eye (`roll`), make it egg-shaped (`taper`),
+  make the pupils tall or flat (`ph`), drop one upper lid (`lidasym`), cross the eyes (`cross`), turn or tilt the
+  head (`yaw`, `hroll`), add red veins (`veins`) or water on the lower lid (`wet`); the emotion's color tints the
+  whites and an optional `mark` ("?", "zZ", up to 8 ASCII characters) bobs above them. `bounce` makes the springs
+  overshoot and spring back. Whatever a pose asks, the pair is shrunk to stay inside the round screen.
+- Drawing (`main/eyes_draw.c`): every part of an eye is a signed distance, so edges are antialiased by the distance
+  itself; 16 px squares far from every edge are filled whole, the rest split down to 4 px, where each part's distance
+  is a plane through three samples. Each eye is its own image (RGB565 on the home, ARGB8888 where something lies
+  behind), redrawn only when it changed and moved without redrawing when only its place changed. About 12 ms per eye
+  on the pin.
 - Home: a set-up pin shows only its eyes, big, until the button (the power key, or BOOT) is pressed; the button
   toggles back, and a minute without touches returns to the eyes (not while an ask, a confirmation, the keyboard or
   an update is open). Asks come up over the eyes. The first press on a dark or dim screen only wakes it.
@@ -46,16 +54,17 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 - `main/ui.c` LVGL screens: status, Wi-Fi list, keyboard, pairing, chat, settings, asks, update progress
 - `main/wifi.c` scan, join, remembered networks, reconnects
 - `main/link.c` the WebSocket to yena, pairing and the sealed session; `main/proto.c` the cryptography
-- `main/eyes.c` the eyes: emotions (`main/eyes/*.json` built in), springs, blinks, drawing
+- `main/eyes.c` the eyes: emotions (`main/eyes/*.json` built in), springs, blinks, each eye's geometry; `main/eyes_draw.c` paints an eye
 - `main/ota.c` the update; `main/store.c` NVS
 
 Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is polled every 15 s (`main/battery.c`): the chat screen
 shows a battery with the percent inside, filled to the level, and a bolt while USB power is in; the menu adds a line.
 Without the PMIC or a battery the indicator stays hidden.
 
-Host test: `tools/host/run.sh` (after `idf.py build`, needs clang) runs `ui.c`, `eyes.c` and `emoji.c` with the real
+Host test: `tools/host/run.sh` (after `idf.py build`, needs clang) runs `ui.c`, `eyes.c`, `eyes_draw.c` and `emoji.c` with the real
 LVGL on the computer under AddressSanitizer through boot, screen changes in quick succession, settings, emotions,
-keyboard, swipes, asks and an update; run it before a release. A failed LVGL check on the pin restarts it
+keyboard, swipes, asks and an update; run it before a release. With `EMOTIONS=<folder>` it also plays every emotion there
+and shoots it three times (`build/host/eyes_<name>_<k>.ppm`; the waits in ms from `EYES_SHOTS`, default `1100,730,730`). A failed LVGL check on the pin restarts it
 (`main/lv_assert_reboot.h`), so a bad update rolls back by itself instead of freezing.
 
 Fonts: Inter (SIL Open Font License, `main/fonts/OFL.txt`).

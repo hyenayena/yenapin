@@ -1454,6 +1454,7 @@ void ui_init(int brightness)
 	lv_obj_add_flag(home_obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
 	lv_obj_remove_flag(home_obj, LV_OBJ_FLAG_SCROLLABLE);
 	eyes_init();
+	eyes_mark_font(f_big);
 	hook_touch();
 	lv_timer_create(idle_timer_cb, 500, NULL);
 	unlock();

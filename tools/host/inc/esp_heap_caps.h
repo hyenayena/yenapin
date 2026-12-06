@@ -5,4 +5,5 @@
 #define MALLOC_CAP_INTERNAL 4
 #define heap_caps_malloc(n, c) malloc(n)
 #define heap_caps_calloc(n, s, c) calloc(n, s)
+#define heap_caps_realloc(p, s, c) realloc(p, s)
 #define heap_caps_free(p) free(p)

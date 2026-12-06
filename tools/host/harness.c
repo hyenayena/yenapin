@@ -119,8 +119,11 @@ int main(void)
 		ui_eyes_define(j);
 		cJSON_Delete(j);
 		ui_eyes_play(name);
+		/* EYES_SHOTS: the wait before each of the three shots, in ms ("1100,730,730") */
+		int wait[3] = {1100, 730, 730};
+		if (getenv("EYES_SHOTS")) sscanf(getenv("EYES_SHOTS"), "%d,%d,%d", &wait[0], &wait[1], &wait[2]);
 		for (int k = 0; k < 3; k++) {
-			run(k ? 730 : 1100);
+			run(wait[k]);
 			snprintf(shotname, sizeof shotname, "eyes_%s_%d", name, k);
 			shot(shotname);
 		}

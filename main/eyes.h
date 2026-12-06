@@ -12,7 +12,7 @@ typedef enum {
 } eyes_layout_t;
 
 #define EYES_TOP_BOTTOM 150 /* content of a screen starts below this in the EYES_TOP layout */
-#define EYES_MAX 16
+#define EYES_MAX 64
 #define EYES_NAME 24
 
 /* Creates the eyes on the system layer (above screens and overlays; touches pass through). */
@@ -25,6 +25,8 @@ bool eyes_play(const char *name);
 const char *eyes_current(void);
 /* Glances towards a point on the screen for a moment. */
 void eyes_look(int x, int y);
+/* The font of the mark an emotion shows above the eyes ("?", "!"). */
+void eyes_mark_font(const lv_font_t *font);
 /* Stops drawing while the screen is off. */
 void eyes_pause(bool paused);
 
