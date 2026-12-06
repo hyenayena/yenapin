@@ -29,6 +29,12 @@ void eyes_look(int x, int y);
 void eyes_mark_font(const lv_font_t *font);
 /* Stops drawing while the screen is off. */
 void eyes_pause(bool paused);
+/* The character leaves before the screen goes dark: a look aside, sleepy lids, then off into the depth of the pin. */
+void eyes_leave(void);
+/* True once it has left (nothing of the eyes is shown). */
+bool eyes_gone(void);
+/* It comes back from the depth, from the other side, opens its eyes and looks around; also cuts a leave short. */
+void eyes_arrive(void);
 
 /* Adds or replaces an emotion from its JSON (the pin module's format); false when it does not parse. */
 bool eyes_define(const cJSON *json);

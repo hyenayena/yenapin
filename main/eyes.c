@@ -109,6 +109,18 @@ static float breath, breath_t;
 static bool paused;
 static int64_t last_us;
 
+/* Being there: the character lives inside the pin and walks off into it before the screen goes dark, and comes back
+ * from it when the screen wakes. */
+enum { HERE, LEAVING, GONE, ARRIVING };
+static int away = HERE;
+static float away_t;  /* seconds into the leave or the arrival */
+static float away_side = 1; /* the side it leaves towards; it comes back from the other one */
+static spring_t pres;     /* 1 here, 0 gone: the pair's scale is multiplied by it */
+static spring_t drift;    /* sideways offset while it goes or comes, at scale 1 */
+static float pres_from;   /* where a leave started (an arrival cut short leaves from there) */
+#define LEAVE_S 1.1f
+#define ARRIVE_S 1.4f
+
 typedef struct {
 	eye_geo_t geo;
 	eye_rect_t rect; /* drawn now */
@@ -834,16 +846,69 @@ static void tick(lv_timer_t *t)
 	breath_t += dt;
 	breath = sinf(breath_t * 2 * (float)M_PI / 4.2f) * 0.012f;
 
+	/* Leaving and coming back (see eyes_leave): a look aside and sleepy lids, then smaller and to the side as it goes
+	 * deeper; it comes back squinting, pops out with a little spring, opens wide and looks around. */
+	float lids = 1;
+	if (away == LEAVING) {
+		away_t += dt;
+		float u = clampf(away_t / LEAVE_S, 0, 1);
+		look_x = away_side * 0.85f;
+		look_y = 0.2f;
+		look_until = now + 200000;
+		lids = 1 - 0.5f * smooth(clampf(u / 0.35f, 0, 1));
+		float k = clampf((u - 0.3f) / 0.7f, 0, 1);
+		pres.x = pres_from * (1 - k * k);
+		pres.v = 0;
+		drift.x = away_side * 110 * smooth(k);
+		drift.v = 0;
+		if (u >= 1) away = GONE;
+	} else if (away == ARRIVING) {
+		away_t += dt;
+		spring(&pres, 1, 9, 0.5f, dt);
+		spring(&drift, 0, 7, 0.8f, dt);
+		/* squinting on the way (closed eyes would not show it coming), wide open once close */
+		lids = 0.4f + 0.6f * smooth(clampf((away_t - 0.25f) / 0.3f, 0, 1));
+		/* once open: a quick look around, as if checking where it is */
+		if (away_t >= 0.65f && away_t - dt < 0.65f) {
+			look_x = -away_side * 0.7f;
+			look_y = -0.15f;
+			look_until = now + 450000;
+		}
+		if (away_t >= ARRIVE_S) {
+			away = HERE;
+			pres.x = 1;
+			pres.v = 0;
+			drift.x = drift.v = 0;
+		}
+	}
+	if (away == GONE) {
+		pres.x = 0;
+		lids = 0;
+	}
+
 	frame_t f;
 	float shake = clampf(sp[P_SHAKE].x, 0, HI[P_SHAKE]) * lay_s.x;
-	f.cx = LV_HOR_RES / 2 + (shake > 0.1f ? rnd(-shake, shake) : 0);
+	f.cx = LV_HOR_RES / 2 + drift.x * lay_s.x + (shake > 0.1f ? rnd(-shake, shake) : 0);
 	/* breathing: the pair rises and sinks a little */
 	f.cy = lay_y.x + breath * 160 * lay_s.x + (shake > 0.1f ? rnd(-shake, shake) * 0.6f : 0);
-	f.s = lay_s.x;
-	f.blink = blink_factor(dt, now);
+	f.s = lay_s.x * fmaxf(0, pres.x);
+	f.blink = blink_factor(dt, now) * lids;
 	f.breath = breath;
 	for (int p = 0; p < P_COUNT; p++) f.v[p] = clampf(sp[p].x, LO[p], HI[p]);
 	fit(&f);
+
+	if (f.s < 0.02f) {
+		/* too far in to see: nothing is drawn */
+		for (int i = 0; i < 2; i++)
+			if (eye[i].shown) {
+				invalidate(eye[i].rect);
+				eye[i].shown = false;
+			}
+		if (mark) lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
+		return;
+	}
+	if (mark && away == HERE && lv_obj_has_flag(mark, LV_OBJ_FLAG_HIDDEN)) show_mark();
+	if (mark && away != HERE && pres.x < 0.6f) lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
 
 	eye_geo_t g[2];
 	geometry(&f, -1, &g[0]);
@@ -897,6 +962,34 @@ void eyes_pause(bool p)
 	last_us = esp_timer_get_time();
 }
 
+void eyes_leave(void)
+{
+	if (away == LEAVING || away == GONE) return;
+	away = LEAVING;
+	away_t = 0;
+	pres_from = clampf(pres.x, 0, 1.2f);
+	away_side = rnd(0, 1) < 0.5f ? -1 : 1;
+	blink_t = -1;
+}
+
+bool eyes_gone(void) { return away == GONE; }
+
+void eyes_arrive(void)
+{
+	if (away == HERE || away == ARRIVING) return;
+	if (away == GONE) {
+		/* from the far side of the depth, on the other side from where it went */
+		pres.x = 0;
+		pres.v = 0;
+		drift.x = -away_side * 110;
+		drift.v = 0;
+	}
+	away = ARRIVING;
+	away_t = 0;
+	blink_t = -1;
+	next_blink = esp_timer_get_time() + 2500000;
+}
+
 void eyes_init(void)
 {
 	list = heap_caps_calloc(EYES_MAX, sizeof(emotion_t), MALLOC_CAP_SPIRAM);
@@ -914,6 +1007,10 @@ void eyes_init(void)
 	}
 	lay_y.x = lay_ty;
 	lay_s.x = lay_ts;
+	/* at power on it arrives too */
+	away = GONE;
+	pres.x = 0;
+	eyes_arrive();
 	int64_t now = esp_timer_get_time();
 	last_us = now;
 	next_blink = now + 1500000;

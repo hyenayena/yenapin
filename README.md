@@ -8,6 +8,9 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - Wi-Fi: pick a network from a scan, type the password on the pin; up to 6 networks are remembered and the strongest one in range is joined at boot and after a drop.
 - Keyboard: QWERTY rows shaped to the round screen (10, 9, 9 and 5 keys). A key shows big above your finger while you press it and types when you lift it, so you can slide to the right one. Shift (once), digits and symbols.
 - Chat: messages and answers in a scrolling column, the answer as it is written, what the chat is doing, a stop button and a spinning ring while it works.
+  The column stops at the band with the buttons, so scrolling draws only what shows; an answer being written follows
+  the end only while you are there (scroll back and it leaves you reading) and moves without an animation, so the
+  screen is drawn again only where the text changed; the TrueType fonts skip kerning, which made every frame dearer.
 - Asks: a tool permission is a card with Allow and Deny; a question shows its options as buttons (multi-select with Done), Other for your own answer, Dismiss.
 - Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena.
 - Eyes: two eyes live above every screen (small over the keyboard and asks, big during an update). Emotions come from
@@ -29,9 +32,12 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   the home run at about 26–30 frames a second.
 - Home: a set-up pin shows only its eyes, big, until the button (the power key, or BOOT) is pressed; the button
   toggles back, and a minute without touches returns to the eyes (not while an ask, a confirmation, the keyboard or
-  an update is open). Asks come up over the eyes. The first press on a dark or dim screen only wakes it.
+  an update is open). Asks come up over the eyes. The first press or touch on a dark screen only wakes it.
 - Back: swipe from the left edge (the screen follows your finger); there are no Back buttons.
-- The screen dims after 30 s and turns off after 90 s without touches (AMOLED burn-in); a touch or an ask wakes it.
+- The character lives inside the pin: after 90 s without touches (no dim step before) it looks aside, gets sleepy and
+  walks off into the depth, smaller and to one side, and the screen goes dark (AMOLED burn-in). A touch, the button or
+  an ask wakes the screen and it comes back from the depth on the other side, opens its eyes and looks around (also at
+  power on); a touch while it is leaving calls it back.
 
 ## First start
 1. Choose your Wi-Fi and type its password.

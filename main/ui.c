@@ -30,7 +30,8 @@ extern const uint8_t font_semibold_end[] asm("_binary_Inter_SemiBold_ttf_end");
 static lv_font_t *f_small, *f_body, *f_title, *f_big, *f_key;
 static battery_t bat;
 static int bright = 80;
-static bool dimmed = false;
+static bool dimmed = false; /* the screen is dark */
+static bool leaving = false; /* the character is on its way out; the screen goes dark when it is gone */
 
 static lv_obj_t *chat_scr, *chat_list, *chat_live, *chat_act, *chat_title, *chat_dot, *chat_ring, *chat_stop;
 static lv_obj_t *ota_arc, *ota_label;
@@ -55,7 +56,9 @@ static lv_font_t *ttf(bool semibold, int size, const lv_font_t *fallback)
 {
 	const uint8_t *s = semibold ? font_semibold_start : font_regular_start;
 	const uint8_t *e = semibold ? font_semibold_end : font_regular_end;
-	lv_font_t *f = lv_tiny_ttf_create_data(s, e - s, size);
+	/* No kerning: tiny_ttf looks up the pair of every glyph on every draw, which made each frame of a scrolling chat
+	 * cost about a third more. The default glyph cache (256). */
+	lv_font_t *f = lv_tiny_ttf_create_data_ex(s, e - s, size, LV_FONT_KERNING_NONE, 256);
 	if (!f) return NULL;
 	lv_font_t *emoji = emoji_font(size, fallback);
 	f->fallback = emoji ? emoji : fallback;
@@ -176,24 +179,37 @@ void ui_home(bool on)
 bool ui_home_active(void) { return home; }
 
 #define HOME_AFTER_MS 60000
+#define DARK_AFTER_MS 90000
+
+/* The screen lights up and the character comes back (also when it was only on its way out). */
+static void wake(void)
+{
+	bool was_dark = dimmed;
+	dimmed = false;
+	leaving = false;
+	eyes_pause(false);
+	if (was_dark) apply_brightness();
+	eyes_arrive();
+}
 
 static void idle_timer_cb(lv_timer_t *t)
 {
 	uint32_t idle = lv_display_get_inactive_time(NULL);
 	/* Untouched for a minute: back to the eyes, unless something waits for an answer or text is being typed. */
 	if (!home && idle > HOME_AFTER_MS && !waiting()) set_home(true);
-	if (!dimmed && idle > 90000) {
+	/* No dim step: full brightness until the character walks off into the pin, then dark (AMOLED burn-in). */
+	if (!dimmed && !leaving && idle > DARK_AFTER_MS) {
+		leaving = true;
+		eyes_leave();
+	} else if (leaving && idle < 1000) {
+		wake();
+	} else if (leaving && eyes_gone()) {
+		leaving = false;
 		dimmed = true;
 		eyes_pause(true);
 		bsp_display_brightness_set(0);
-	} else if (!dimmed && idle > 30000) {
-		bsp_display_brightness_set(bright > 10 ? 10 : bright);
 	} else if (dimmed && idle < 1000) {
-		dimmed = false;
-		eyes_pause(false);
-		apply_brightness();
-	} else if (!dimmed && idle < 1000) {
-		apply_brightness();
+		wake();
 	}
 }
 
@@ -208,12 +224,10 @@ void ui_brightness(int pct)
 void ui_button(void)
 {
 	lock();
-	if (dimmed || lv_display_get_inactive_time(NULL) > 30000) {
-		/* The first press wakes a dark or dim screen. */
+	if (dimmed || leaving) {
+		/* The first press wakes a dark screen (or calls the character back on its way out). */
 		lv_display_trigger_activity(NULL);
-		dimmed = false;
-		eyes_pause(false);
-		apply_brightness();
+		wake();
 	} else {
 		lv_display_trigger_activity(NULL);
 		set_home(!home);
@@ -225,9 +239,7 @@ void ui_wake(void)
 {
 	lock();
 	lv_display_trigger_activity(NULL);
-	dimmed = false;
-	eyes_pause(false);
-	apply_brightness();
+	if (dimmed || leaving) wake();
 	unlock();
 }
 
@@ -874,16 +886,22 @@ void ui_battery(battery_t b)
 	unlock();
 }
 
+/* The opaque band at the bottom of the chat, behind the buttons. */
+#define CHAT_BAND 136
+
 static void build_chat(void)
 {
 	chat_scr = new_screen();
 
+	/* The list ends where the opaque band with the buttons starts: what scrolls under the band is never seen, and a
+	 * list over the whole screen made every scroll frame draw and send those rows too. */
 	chat_list = lv_obj_create(chat_scr);
 	lv_obj_remove_style_all(chat_list);
-	lv_obj_set_size(chat_list, SCR, SCR);
+	lv_obj_set_size(chat_list, SCR, SCR - CHAT_BAND);
+	lv_obj_align(chat_list, LV_ALIGN_TOP_MID, 0, 0);
 	lv_obj_set_flex_flow(chat_list, LV_FLEX_FLOW_COLUMN);
 	lv_obj_set_style_pad_top(chat_list, TOP + 30, 0);
-	lv_obj_set_style_pad_bottom(chat_list, 150, 0);
+	lv_obj_set_style_pad_bottom(chat_list, 150 - CHAT_BAND, 0);
 	lv_obj_set_style_pad_hor(chat_list, 58, 0);
 	lv_obj_set_style_pad_row(chat_list, 14, 0);
 	lv_obj_set_scrollbar_mode(chat_list, LV_SCROLLBAR_MODE_OFF);
@@ -910,7 +928,7 @@ static void build_chat(void)
 
 	lv_obj_t *fade = lv_obj_create(chat_scr);
 	lv_obj_remove_style_all(fade);
-	lv_obj_set_size(fade, SCR, 136);
+	lv_obj_set_size(fade, SCR, CHAT_BAND);
 	lv_obj_align(fade, LV_ALIGN_BOTTOM_MID, 0, 0);
 	lv_obj_set_style_bg_color(fade, lv_color_hex(C_BG), 0);
 	lv_obj_set_style_bg_opa(fade, LV_OPA_COVER, 0);
@@ -964,15 +982,26 @@ void ui_chat_clear(void)
 	unlock();
 }
 
-static void scroll_end(void)
+/* Whether the list shows its end (within a line): only then does new text keep it there, so reading back is not
+ * pulled down by every piece of an answer. */
+static bool at_end(void)
 {
 	lv_obj_update_layout(chat_list);
-	lv_obj_scroll_to_y(chat_list, LV_COORD_MAX, LV_ANIM_ON);
+	return lv_obj_get_scroll_bottom(chat_list) <= 24;
+}
+
+/* Animated only for a whole new message: an answer arrives in pieces a few times a second, and an animation started
+ * by each one never finished, so the whole list was drawn again on every frame for as long as the answer lasted. */
+static void scroll_end(lv_anim_enable_t anim)
+{
+	lv_obj_update_layout(chat_list);
+	lv_obj_scroll_to_y(chat_list, LV_COORD_MAX, anim);
 }
 
 void ui_chat_add(bool user, const char *text)
 {
 	lock();
+	bool follow = user || at_end();
 	while (lv_obj_get_child_count(chat_list) > 40) lv_obj_delete(lv_obj_get_child(chat_list, 0));
 	lv_obj_t *l = lv_label_create(chat_list);
 	lv_label_set_text(l, text);
@@ -990,7 +1019,7 @@ void ui_chat_add(bool user, const char *text)
 		lv_obj_add_flag(chat_live, LV_OBJ_FLAG_HIDDEN);
 	}
 	lv_obj_move_to_index(chat_live, -1);
-	scroll_end();
+	if (follow) scroll_end(LV_ANIM_ON);
 	unlock();
 }
 
@@ -998,9 +1027,10 @@ void ui_chat_delta(const char *text)
 {
 	lock();
 	if (text && text[0]) {
+		bool follow = at_end();
 		lv_label_set_text(chat_live, text);
 		lv_obj_remove_flag(chat_live, LV_OBJ_FLAG_HIDDEN);
-		scroll_end();
+		if (follow) scroll_end(LV_ANIM_OFF);
 	} else {
 		lv_obj_add_flag(chat_live, LV_OBJ_FLAG_HIDDEN);
 	}
@@ -1383,6 +1413,15 @@ static void swipe_read(lv_indev_t *indev, lv_indev_data_t *data)
 	touch_read(indev, data);
 	int x = data->point.x, y = data->point.y;
 	bool pressed = data->state == LV_INDEV_STATE_PRESSED;
+	/* A touch wakes the screen at once; on a dark screen it does nothing else (nothing under the finger fires). */
+	if (pressed && !sw.down && (dimmed || leaving)) {
+		bool dark = dimmed;
+		wake();
+		if (dark) {
+			lv_indev_wait_release(indev);
+			return;
+		}
+	}
 	if (pressed && !sw.down) {
 		sw.down = true;
 		sw.x0 = x;
