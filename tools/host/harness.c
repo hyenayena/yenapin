@@ -6,6 +6,8 @@
 #include "app.h"
 #include "ui.h"
 #include "eyes.h"
+#include "cJSON.h"
+#include <dirent.h>
 
 static int64_t now_us;
 int64_t esp_timer_get_time(void) { return now_us; }
@@ -99,6 +101,34 @@ int main(void)
 	ui_init(60);
 	step("init"); run(300);
 	ui_home(true); run(1500); shot("home"); step("home");
+	/* Every emotion of the module, on the home, as eyes_<name>.ppm (two moments of each). */
+	const char *dir = getenv("EMOTIONS");
+	DIR *dp = dir ? opendir(dir) : NULL;
+	for (struct dirent *de; dp && (de = readdir(dp));) {
+		size_t n = strlen(de->d_name);
+		if (n < 6 || strcmp(de->d_name + n - 5, ".json")) continue;
+		char path[512], name[64], shotname[96];
+		snprintf(path, sizeof path, "%s/%s", dir, de->d_name);
+		snprintf(name, sizeof name, "%.*s", (int)(n - 5), de->d_name);
+		FILE *fp = fopen(path, "rb");
+		static char buf[16384];
+		size_t len = fread(buf, 1, sizeof buf - 1, fp);
+		fclose(fp);
+		buf[len] = 0;
+		cJSON *j = cJSON_Parse(buf);
+		ui_eyes_define(j);
+		cJSON_Delete(j);
+		ui_eyes_play(name);
+		run(1400);
+		snprintf(shotname, sizeof shotname, "eyes_%s", name);
+		shot(shotname);
+		run(650);
+		snprintf(shotname, sizeof shotname, "eyes_%s_2", name);
+		shot(shotname);
+	}
+	if (dp) closedir(dp);
+	ui_eyes_play("calm");
+	step("emotions on the home");
 	ui_ask_tool("h1", "Bash", "ls", "d"); run(600); shot("home_ask"); ui_ask_close("h1"); run(600);
 	ui_button(); run(800); step("button: ui"); ui_button(); run(800); step("button: home");
 	ui_home(false); run(300);

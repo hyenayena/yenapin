@@ -13,7 +13,11 @@
 
 static const char *TAG = "eyes";
 
-enum { P_OPEN, P_W, P_H, P_R, P_TILT, P_TOP, P_BOTTOM, P_GX, P_GY, P_SHINE, P_GAP, P_PUPIL, P_CR, P_CG, P_CB, P_COUNT };
+enum {
+	P_OPEN, P_W, P_H, P_R, P_TILT, P_TOP, P_BOTTOM, P_GX, P_GY, P_SHINE, P_GAP, P_PUPIL,
+	P_Y, P_ASYM, P_WINK, P_HEART, P_STAR, P_KO, P_TEAR, P_BLUSH, P_SHAKE,
+	P_CR, P_CG, P_CB, P_COUNT
+};
 
 typedef struct {
 	float t;
@@ -30,13 +34,21 @@ typedef struct {
 	float loop;
 	float blink_min, blink_max;
 	float wander;
+	float bounce; /* 0: settle softly, 1: spring past and back like a cartoon */
 	key_t keys[MAX_KEYS];
 } emotion_t;
 
-static const float NEUTRAL[P_COUNT] = {1, 92, 104, 0.9f, 0, 0, 0, 0, 0, 0.8f, 150, 0.5f, 1, 1, 1};
-static const float LO[P_COUNT] = {0, 24, 24, 0, -40, 0, 0, -1, -1, 0, 70, 0, 0, 0, 0};
-static const float HI[P_COUNT] = {1, 150, 160, 1, 40, 0.9f, 0.9f, 1, 1, 1, 240, 0.9f, 1, 1, 1};
-static const char *const FIELD[P_COUNT] = {"open", "w", "h", "r", "tilt", "top", "bottom", "gx", "gy", "shine", "gap", "pupil", NULL, NULL, NULL};
+/* Ranges and defaults match the pin module's POSE (src/emotions.ts). */
+static const float NEUTRAL[P_COUNT] = {1, 92, 104, 0.9f, 0, 0, 0, 0, 0, 0.8f, 150, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1};
+static const float LO[P_COUNT] = {0, 24, 16, 0, -45, 0, 0, -1, -1, 0, 60, 0, -60, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
+static const float HI[P_COUNT] = {1, 170, 190, 1, 45, 0.95f, 0.95f, 1, 1, 1, 260, 0.9f, 60, 1, 1, 1, 1, 1, 1, 1, 12, 1, 1, 1};
+static const char *const FIELD[P_COUNT] = {"open", "w", "h", "r", "tilt", "top", "bottom", "gx", "gy", "shine", "gap", "pupil",
+					   "y", "asym", "wink", "heart", "star", "ko", "tear", "blush", "shake", NULL, NULL, NULL};
+
+#define C_HEART 0xFF3D6E
+#define C_TEAR 0x6EC6FF
+#define C_BLUSH 0xFF5C8A
+#define C_STAR 0xFFC93C
 
 /* A look moves the pupils inside the eyes and the eyes a little (at scale 1, for gx/gy = 1). */
 #define GAZE_X 12.0f
@@ -126,6 +138,7 @@ static bool parse(const cJSON *j, emotion_t *e)
 	e->blink_min = clampf((float)(cJSON_IsNumber(cJSON_GetArrayItem(blink, 0)) ? cJSON_GetArrayItem(blink, 0)->valuedouble : 3), 0, 60);
 	e->blink_max = clampf((float)(cJSON_IsNumber(cJSON_GetArrayItem(blink, 1)) ? cJSON_GetArrayItem(blink, 1)->valuedouble : 6), e->blink_min, 60);
 	e->wander = clampf(num(j, "wander", 0.3f), 0, 1);
+	e->bounce = clampf(num(j, "bounce", 0), 0, 1);
 	const cJSON *k;
 	float last_t = -1;
 	cJSON_ArrayForEach(k, keys)
@@ -247,14 +260,18 @@ static void sample(const emotion_t *e, float t, float *out)
 	for (int p = 0; p < P_COUNT; p++) out[p] = ka->v[p] + (kb->v[p] - ka->v[p]) * u;
 }
 
-/* Critically damped: reaches the target in about 4/omega seconds, never overshoots. */
-static void spring(spring_t *s, float target, float omega, float dt)
+/* A damped spring. zeta 1 settles without overshoot in about 4/omega seconds; below 1 it springs past the target and
+ * back (the cartoon "boing"). Small fixed steps keep it stable. */
+static void spring(spring_t *s, float target, float omega, float zeta, float dt)
 {
-	float x = s->x - target;
-	float e = expf(-omega * dt);
-	float tmp = (s->v + omega * x) * dt;
-	s->x = target + (x + tmp) * e;
-	s->v = (s->v - omega * tmp) * e;
+	const float step = 0.004f;
+	while (dt > 0) {
+		float h = dt < step ? dt : step;
+		float a = -2 * zeta * omega * s->v - omega * omega * (s->x - target);
+		s->v += a * h;
+		s->x += s->v * h;
+		dt -= h;
+	}
 }
 
 /* 1 while open, down to 0 halfway through a blink: quick close, softer open. */
@@ -295,44 +312,42 @@ typedef struct {
 
 static frame_t fr;
 
-static void eye_box(const frame_t *f, int side, lv_area_t *a, float *ex, float *ey, float *w, float *h)
+/* One eye's box and centre. side -1 is the left eye. asym makes the right eye bigger and the left smaller (or the
+ * other way), wink closes one eye, ko shrinks both into the X drawn over them. */
+typedef struct {
+	float ex, ey, w, h, full_h, k;
+	lv_area_t a;
+} eye_t;
+
+static eye_t eye_of(const frame_t *f, int side)
 {
+	eye_t e;
 	float s = f->s;
-	*w = f->v[P_W] * s * (1 + f->breath * 0.5f);
-	*h = f->v[P_H] * s * f->v[P_OPEN] * f->blink * (1 + f->breath);
-	*ex = f->cx + side * f->v[P_GAP] * s * 0.5f + f->v[P_GX] * GAZE_X * s;
-	*ey = f->cy + f->v[P_GY] * GAZE_Y * s;
-	a->x1 = (int32_t)floorf(*ex - *w / 2);
-	a->x2 = (int32_t)ceilf(*ex + *w / 2);
-	a->y1 = (int32_t)floorf(*ey - *h / 2);
-	a->y2 = (int32_t)ceilf(*ey + *h / 2);
+	e.k = 1 + side * f->v[P_ASYM] * 0.3f;
+	float wink = side < 0 ? LV_MAX(0, -f->v[P_WINK]) : LV_MAX(0, f->v[P_WINK]);
+	e.w = f->v[P_W] * s * e.k * (1 + f->breath * 0.5f);
+	e.full_h = f->v[P_H] * s * e.k * f->v[P_OPEN];
+	e.h = e.full_h * f->blink * (1 - wink) * (1 - f->v[P_KO]) * (1 + f->breath);
+	e.ex = f->cx + side * f->v[P_GAP] * s * 0.5f + f->v[P_GX] * GAZE_X * s;
+	e.ey = f->cy + f->v[P_Y] * s + f->v[P_GY] * GAZE_Y * s;
+	e.a.x1 = (int32_t)floorf(e.ex - e.w / 2);
+	e.a.x2 = (int32_t)ceilf(e.ex + e.w / 2);
+	e.a.y1 = (int32_t)floorf(e.ey - e.h / 2);
+	e.a.y2 = (int32_t)ceilf(e.ey + e.h / 2);
+	return e;
 }
 
+/* Everything a frame can touch: the eyes at full height, plus room below for tears and blush. */
 static void bounds(const frame_t *f, lv_area_t *out)
 {
-	lv_area_t l, r;
-	float ex, ey, w, h;
-	eye_box(f, -1, &l, &ex, &ey, &w, &h);
-	eye_box(f, 1, &r, &ex, &ey, &w, &h);
-	out->x1 = LV_MIN(l.x1, r.x1) - 4;
-	out->y1 = LV_MIN(l.y1, r.y1) - 4;
-	out->x2 = LV_MAX(l.x2, r.x2) + 4;
-	out->y2 = LV_MAX(l.y2, r.y2) + 4;
-}
-
-static void triangle(lv_layer_t *layer, float x0, float y0, float x1, float y1, float x2, float y2)
-{
-	lv_draw_triangle_dsc_t d;
-	lv_draw_triangle_dsc_init(&d);
-	d.color = lv_color_black();
-	d.opa = LV_OPA_COVER;
-	d.p[0].x = (lv_value_precise_t)x0;
-	d.p[0].y = (lv_value_precise_t)y0;
-	d.p[1].x = (lv_value_precise_t)x1;
-	d.p[1].y = (lv_value_precise_t)y1;
-	d.p[2].x = (lv_value_precise_t)x2;
-	d.p[2].y = (lv_value_precise_t)y2;
-	lv_draw_triangle(layer, &d);
+	eye_t l = eye_of(f, -1), r = eye_of(f, 1);
+	float hh = LV_MAX(l.full_h, r.full_h) * 0.5f + 6;
+	float below = (f->v[P_TEAR] > 0.01f || f->v[P_BLUSH] > 0.01f) ? hh * 2.4f : hh;
+	float sh = f->v[P_SHAKE] * f->s + 2;
+	out->x1 = (int32_t)(LV_MIN(l.ex - l.w * 0.6f, r.ex - r.w * 0.6f) - sh);
+	out->x2 = (int32_t)(LV_MAX(l.ex + l.w * 0.6f, r.ex + r.w * 0.6f) + sh);
+	out->y1 = (int32_t)(LV_MIN(l.ey, r.ey) - hh - sh);
+	out->y2 = (int32_t)(LV_MAX(l.ey, r.ey) + below + sh);
 }
 
 static bool intersect(lv_area_t *out, const lv_area_t *a, const lv_area_t *b)
@@ -344,13 +359,108 @@ static bool intersect(lv_area_t *out, const lv_area_t *a, const lv_area_t *b)
 	return out->x1 <= out->x2 && out->y1 <= out->y2;
 }
 
+static void triangle(lv_layer_t *layer, lv_color_t c, lv_opa_t opa, float x0, float y0, float x1, float y1, float x2, float y2)
+{
+	lv_draw_triangle_dsc_t d;
+	lv_draw_triangle_dsc_init(&d);
+	d.color = c;
+	d.opa = opa;
+	d.p[0].x = (lv_value_precise_t)x0;
+	d.p[0].y = (lv_value_precise_t)y0;
+	d.p[1].x = (lv_value_precise_t)x1;
+	d.p[1].y = (lv_value_precise_t)y1;
+	d.p[2].x = (lv_value_precise_t)x2;
+	d.p[2].y = (lv_value_precise_t)y2;
+	lv_draw_triangle(layer, &d);
+}
+
+static void blob(lv_layer_t *layer, lv_color_t c, lv_opa_t opa, float cx, float cy, float w, float h)
+{
+	if (w < 1 || h < 1) return;
+	lv_area_t a = {(int32_t)(cx - w / 2), (int32_t)(cy - h / 2), (int32_t)(cx + w / 2), (int32_t)(cy + h / 2)};
+	lv_draw_rect_dsc_t d;
+	lv_draw_rect_dsc_init(&d);
+	d.bg_color = c;
+	d.bg_opa = opa;
+	d.radius = LV_RADIUS_CIRCLE;
+	lv_draw_rect(layer, &d, &a);
+}
+
+static void heart(lv_layer_t *layer, lv_color_t c, float x, float y, float size)
+{
+	if (size < 3) return;
+	blob(layer, c, LV_OPA_COVER, x - size * 0.24f, y - size * 0.12f, size * 0.54f, size * 0.54f);
+	blob(layer, c, LV_OPA_COVER, x + size * 0.24f, y - size * 0.12f, size * 0.54f, size * 0.54f);
+	triangle(layer, c, LV_OPA_COVER, x - size * 0.49f, y - size * 0.04f, x + size * 0.49f, y - size * 0.04f, x, y + size * 0.5f);
+}
+
+static void star(lv_layer_t *layer, lv_color_t c, float x, float y, float size)
+{
+	if (size < 3) return;
+	float ro = size * 0.5f, ri = size * 0.21f;
+	for (int i = 0; i < 5; i++) {
+		float a0 = (float)M_PI * (-0.5f + 0.4f * i), a1 = a0 + (float)M_PI * 0.2f, a2 = a0 - (float)M_PI * 0.2f;
+		triangle(layer, c, LV_OPA_COVER, x + cosf(a0) * ro, y + sinf(a0) * ro, x + cosf(a1) * ri, y + sinf(a1) * ri, x + cosf(a2) * ri, y + sinf(a2) * ri);
+	}
+	blob(layer, c, LV_OPA_COVER, x, y, ri * 2.1f, ri * 2.1f);
+}
+
+static void stroke(lv_layer_t *layer, lv_color_t c, float w, float x0, float y0, float x1, float y1)
+{
+	lv_draw_line_dsc_t d;
+	lv_draw_line_dsc_init(&d);
+	d.color = c;
+	d.width = (int32_t)LV_MAX(1, w);
+	d.round_start = 1;
+	d.round_end = 1;
+	d.p1.x = (lv_value_precise_t)x0;
+	d.p1.y = (lv_value_precise_t)y0;
+	d.p2.x = (lv_value_precise_t)x1;
+	d.p2.y = (lv_value_precise_t)y1;
+	lv_draw_line(layer, &d);
+}
+
 static void draw_eye(lv_layer_t *layer, const frame_t *f, int side)
 {
-	lv_area_t a;
-	float ex, ey, w, h;
-	eye_box(f, side, &a, &ex, &ey, &w, &h);
-	if (h < 1 || w < 1) return;
+	eye_t e = eye_of(f, side);
+	float w = e.w, h = e.h, ex = e.ex, ey = e.ey;
+	lv_area_t a = e.a;
 	lv_color_t c = lv_color_make((uint8_t)(f->v[P_CR] * 255), (uint8_t)(f->v[P_CG] * 255), (uint8_t)(f->v[P_CB] * 255));
+
+	/* Blush and tears sit outside the eye, so they come first and the eye stays over them. */
+	float blush = f->v[P_BLUSH];
+	if (blush > 0.01f) {
+		float bw = f->v[P_W] * f->s * e.k * 0.8f;
+		blob(layer, lv_color_hex(C_BLUSH), (lv_opa_t)(clampf(blush * 1.3f, 0, 1) * 220), ex + side * bw * 0.2f, ey + e.full_h * 0.6f, bw, bw * 0.36f);
+	}
+	float tear = f->v[P_TEAR];
+	if (tear > 0.02f && tear < 0.98f) {
+		/* A drop from the outer corner that grows, runs down the cheek and fades. */
+		float d = w * 0.2f * (0.5f + 0.5f * LV_MIN(1, tear * 4));
+		float tx = ex + side * w * 0.3f, ty = ey + e.full_h * 0.3f + tear * e.full_h * 1.1f;
+		lv_opa_t o = (lv_opa_t)(255 * (tear > 0.75f ? (1 - tear) / 0.25f : 1));
+		blob(layer, lv_color_hex(C_TEAR), o, tx, ty, d, d);
+		triangle(layer, lv_color_hex(C_TEAR), o, tx - d * 0.46f, ty - d * 0.12f, tx + d * 0.46f, ty - d * 0.12f, tx, ty - d * 1.05f);
+	}
+
+	/* Knocked out: an X where the eye was. */
+	float ko = f->v[P_KO];
+	if (ko > 0.02f) {
+		float l = f->v[P_W] * f->s * e.k * 0.36f * ko;
+		float t = LV_MAX(3, f->v[P_W] * f->s * 0.13f) * ko;
+		stroke(layer, c, t, ex - l, ey - l, ex + l, ey + l);
+		stroke(layer, c, t, ex - l, ey + l, ex + l, ey - l);
+	}
+	/* A wink closes the eye into a cartoon ^. */
+	float wink = side < 0 ? LV_MAX(0, -f->v[P_WINK]) : LV_MAX(0, f->v[P_WINK]);
+	if (wink > 0.4f) {
+		float cw = f->v[P_W] * f->s * e.k * 0.42f, ch = cw * 0.45f;
+		float t = LV_MAX(3, f->v[P_W] * f->s * 0.12f);
+		lv_color_t wc = lv_color_mix(c, lv_color_black(), (uint8_t)(clampf((wink - 0.4f) / 0.4f, 0, 1) * 255));
+		stroke(layer, wc, t, ex - cw, ey + ch * 0.5f, ex, ey - ch * 0.5f);
+		stroke(layer, wc, t, ex, ey - ch * 0.5f, ex + cw, ey + ch * 0.5f);
+	}
+	if (h < 1 || w < 1) return;
 
 	lv_draw_rect_dsc_t r;
 	lv_draw_rect_dsc_init(&r);
@@ -366,11 +476,10 @@ static void draw_eye(lv_layer_t *layer, const frame_t *f, int side)
 		return;
 	}
 
-	/* The pupil: a black disc that looks around inside the eye (kept within an ellipse so it stays in the white),
-	 * with a light spot that makes the eye look wet and alive. It keeps its size through a blink; the blink hides it. */
+	/* The pupil looks around inside the eye (kept within an ellipse so it stays in the white) and keeps its size
+	 * through a blink. It turns into a heart or a star by shrinking the disc as the shape grows. */
 	float pd = f->v[P_PUPIL] * w;
 	if (pd > 2) {
-		float full_h = f->v[P_H] * f->s * f->v[P_OPEN];
 		float gx = f->v[P_GX], gy = f->v[P_GY];
 		float len = sqrtf(gx * gx + gy * gy);
 		if (len > 1) {
@@ -378,25 +487,17 @@ static void draw_eye(lv_layer_t *layer, const frame_t *f, int side)
 			gy /= len;
 		}
 		float px = ex + gx * LV_MAX(0, w - pd) * 0.42f;
-		float py = ey + gy * LV_MAX(0, full_h - pd) * 0.42f;
-		lv_area_t pa = {(int32_t)(px - pd / 2), (int32_t)(py - pd / 2), (int32_t)(px + pd / 2), (int32_t)(py + pd / 2)};
-		lv_draw_rect_dsc_t pr;
-		lv_draw_rect_dsc_init(&pr);
-		pr.bg_color = lv_color_black();
-		pr.bg_opa = LV_OPA_COVER;
-		pr.radius = LV_RADIUS_CIRCLE;
-		lv_draw_rect(layer, &pr, &pa);
-		float shine = f->v[P_SHINE];
+		float py = ey + gy * LV_MAX(0, e.full_h - pd) * 0.42f;
+		float hv = f->v[P_HEART], sv = f->v[P_STAR];
+		float round = pd * clampf(1 - hv - sv, 0, 1);
+		blob(layer, lv_color_black(), LV_OPA_COVER, px, py, round, round);
+		heart(layer, lv_color_hex(C_HEART), px, py, pd * 1.25f * hv);
+		star(layer, lv_color_hex(C_STAR), px, py, pd * 1.35f * sv);
+		/* The light spot: on the round pupil and the heart, not on a star (it would cut its points). */
+		float shine = f->v[P_SHINE] * clampf(1 - sv * 1.5f, 0, 1);
 		if (shine > 0.02f && pd > 8) {
 			float d = pd * 0.34f;
-			float sx = px + pd * 0.18f, sy = py - pd * 0.2f;
-			lv_area_t sa = {(int32_t)(sx - d / 2), (int32_t)(sy - d / 2), (int32_t)(sx + d / 2), (int32_t)(sy + d / 2)};
-			lv_draw_rect_dsc_t s;
-			lv_draw_rect_dsc_init(&s);
-			s.bg_color = c;
-			s.bg_opa = (lv_opa_t)(clampf(shine * 1.6f, 0, 1) * 255);
-			s.radius = LV_RADIUS_CIRCLE;
-			lv_draw_rect(layer, &s, &sa);
+			blob(layer, c, (lv_opa_t)(clampf(shine * 1.6f, 0, 1) * 255), px + pd * 0.18f, py - pd * 0.2f, d, d);
 		}
 	}
 
@@ -421,23 +522,17 @@ static void draw_eye(lv_layer_t *layer, const frame_t *f, int side)
 		} else {
 			flat = sky;
 		}
-		if (yl > yr) triangle(layer, x0, flat, x1, flat, x0, yl);
-		else triangle(layer, x0, flat, x1, flat, x1, yr);
+		if (yl > yr) triangle(layer, lv_color_black(), LV_OPA_COVER, x0, flat, x1, flat, x0, yl);
+		else triangle(layer, lv_color_black(), LV_OPA_COVER, x0, flat, x1, flat, x1, yr);
 	}
 
-	/* Lower lid: a black round shape rising from below gives the soft arc of a smile. */
+	/* Lower lid: a black round shape rising from below; high, it leaves a happy arc (^ ^). */
 	float bottom = f->v[P_BOTTOM];
 	if (bottom > 0.01f) {
 		float lw = w * 1.5f;
 		float lh = h * 1.2f;
 		float y1 = a.y2 - bottom * h;
-		lv_area_t la = {(int32_t)(ex - lw / 2), (int32_t)y1, (int32_t)(ex + lw / 2), (int32_t)(y1 + lh)};
-		lv_draw_rect_dsc_t l;
-		lv_draw_rect_dsc_init(&l);
-		l.bg_color = lv_color_black();
-		l.bg_opa = LV_OPA_COVER;
-		l.radius = LV_RADIUS_CIRCLE;
-		lv_draw_rect(layer, &l, &la);
+		blob(layer, lv_color_black(), LV_OPA_COVER, ex, y1 + lh / 2, lw, lh);
 	}
 	layer->_clip_area = clip_old;
 }
@@ -479,25 +574,36 @@ static void tick(lv_timer_t *t)
 		tgy = look_y;
 	}
 
+	/* Shapes spring with the emotion's bounce; the look darts; colours drift; a tear and the shake follow their keys
+	 * directly (a tear restarts from nothing each time). */
+	float zeta = 1 - 0.75f * em->bounce;
 	for (int p = 0; p < P_COUNT; p++) {
-		float omega = p >= P_CR ? 4.5f : 8.0f;
+		float omega = 8, z = zeta;
 		float goal = target[p];
-		if (p == P_GX) {
-			goal = tgx;
+		if (p >= P_CR) {
+			omega = 4.5f;
+			z = 1;
+		} else if (p == P_GX || p == P_GY) {
+			goal = p == P_GX ? tgx : tgy;
 			omega = 20;
-		} else if (p == P_GY) {
-			goal = tgy;
-			omega = 20;
+			z = LV_MAX(0.6f, zeta);
+		} else if (p == P_TEAR || p == P_SHAKE) {
+			sp[p].x = goal;
+			sp[p].v = 0;
+			continue;
+		} else if (em->bounce > 0) {
+			omega = 11;
 		}
-		spring(&sp[p], goal, omega, dt);
+		spring(&sp[p], goal, omega, z, dt);
 	}
-	spring(&lay_y, lay_ty, 9, dt);
-	spring(&lay_s, lay_ts, 9, dt);
+	spring(&lay_y, lay_ty, 9, 1, dt);
+	spring(&lay_s, lay_ts, 9, 1, dt);
 	breath = sinf(etime * 2 * (float)M_PI / 4.2f) * 0.012f;
 
 	frame_t next;
-	next.cx = LV_HOR_RES / 2;
-	next.cy = lay_y.x;
+	float shake = clampf(sp[P_SHAKE].x, 0, HI[P_SHAKE]) * lay_s.x;
+	next.cx = LV_HOR_RES / 2 + (shake > 0.1f ? rnd(-shake, shake) : 0);
+	next.cy = lay_y.x + (shake > 0.1f ? rnd(-shake, shake) * 0.6f : 0);
 	next.s = lay_s.x;
 	next.blink = blink_factor(dt, now);
 	next.breath = breath;
@@ -516,16 +622,16 @@ void eyes_layout(eyes_layout_t layout)
 {
 	switch (layout) {
 	case EYES_TOP:
-		lay_ty = 98;
-		lay_ts = 0.92f;
+		lay_ty = 90;
+		lay_ts = 0.78f;
 		break;
 	case EYES_MINI:
 		lay_ty = 24;
 		lay_ts = 0.3f;
 		break;
 	case EYES_FULL:
-		lay_ty = 233;
-		lay_ts = 1.75f;
+		lay_ty = 225;
+		lay_ts = 1.5f;
 		break;
 	case EYES_CENTER:
 		lay_ty = 200;
