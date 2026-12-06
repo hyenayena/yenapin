@@ -8,6 +8,7 @@ typedef enum {
 	EYES_TOP,
 	EYES_MINI,
 	EYES_CENTER,
+	EYES_FULL, /* the home: big, in the middle */
 } eyes_layout_t;
 
 #define EYES_TOP_BOTTOM 150 /* content of a screen starts below this in the EYES_TOP layout */

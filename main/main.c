@@ -275,6 +275,7 @@ static void on_link_state(link_state_t st, char *text)
 		if (screen != S_CHAT && screen != S_MENU && screen != S_TEXT) show_link();
 		break;
 	case LINK_PAIRING:
+		ui_home(false); /* the code has to be seen */
 		strlcpy(pair_code, text ? text : "", sizeof(pair_code));
 		if (screen != S_TEXT && screen != S_MENU) {
 			screen = S_PAIRING;
@@ -559,6 +560,9 @@ static void handle(app_event_t *ev)
 		screen = S_OTA;
 		ui_ota(ev->i, ev->i >= 100 ? "Restarting" : "Downloading");
 		break;
+	case EV_BUTTON:
+		ui_button();
+		break;
 	case EV_BATTERY:
 		ui_battery(battery_unpack(ev->i));
 		break;
@@ -589,6 +593,8 @@ void app_main(void)
 	ESP_LOGI(TAG, "yenapin %s", fw());
 
 	store_net_t nets[1];
+	/* A set-up pin starts on its eyes; the button opens the rest. */
+	if (store_nets(nets, 1) > 0 && server[0]) ui_home(true);
 	if (store_nets(nets, 1) > 0) {
 		screen = S_WIFI_JOIN;
 		ui_status(LV_SYMBOL_WIFI, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);

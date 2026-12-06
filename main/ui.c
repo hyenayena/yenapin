@@ -38,6 +38,11 @@ static lv_obj_t *kb_scr;
 static eyes_layout_t screen_eyes = EYES_TOP;
 static lv_style_t st_anim;
 
+static lv_obj_t *home_obj; /* the home: big eyes over everything, until the button */
+static bool home;
+static eyes_layout_t want_layout(void);
+static bool waiting(void);
+
 /* Content of a screen starts below the eyes. */
 #define TOP (EYES_TOP_BOTTOM + 4)
 
@@ -68,31 +73,17 @@ static lv_obj_t *new_screen(void)
 	return s;
 }
 
-static void fade_exec(void *o, int32_t v) { lv_obj_set_style_opa(o, (lv_opa_t)v, 0); }
-
-/* Shows a screen at once and fades it in. LVGL's animated screen load is not used: when loads follow each other
- * quickly it deletes whichever screen it last saw as the previous one, which can be the chat screen that is kept. */
+/* Shows a screen at once: no fade (a screen fading in shows what is under it). */
 static void load(lv_obj_t *scr, eyes_layout_t eyes)
 {
 	screen_eyes = eyes;
-	eyes_layout(eyes);
+	eyes_layout(want_layout());
 	lv_obj_t *old = lv_screen_active();
 	lv_anim_delete(scr, NULL);
 	lv_obj_set_style_translate_x(scr, 0, 0);
-	if (old == scr) {
-		lv_obj_set_style_opa(scr, LV_OPA_COVER, 0);
-		return;
-	}
-	lv_obj_set_style_opa(scr, LV_OPA_TRANSP, 0);
+	lv_obj_set_style_opa(scr, LV_OPA_COVER, 0);
+	if (old == scr) return;
 	lv_screen_load(scr);
-	lv_anim_t a;
-	lv_anim_init(&a);
-	lv_anim_set_var(&a, scr);
-	lv_anim_set_exec_cb(&a, fade_exec);
-	lv_anim_set_values(&a, LV_OPA_TRANSP, LV_OPA_COVER);
-	lv_anim_set_duration(&a, 180);
-	lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
-	lv_anim_start(&a);
 	if (old && old != chat_scr) lv_obj_delete_async(old);
 }
 
@@ -163,9 +154,34 @@ static lv_obj_t *round_list(lv_obj_t *parent)
  * the display lock held (two tasks on the panel at once wait for each other forever). */
 static void apply_brightness(void) { bsp_display_brightness_set(dimmed ? 0 : bright); }
 
+/* ---------- the home: only the eyes ---------- */
+
+static void set_home(bool on)
+{
+	home = on;
+	if (home_obj) {
+		if (on) lv_obj_remove_flag(home_obj, LV_OBJ_FLAG_HIDDEN);
+		else lv_obj_add_flag(home_obj, LV_OBJ_FLAG_HIDDEN);
+	}
+	eyes_layout(want_layout());
+}
+
+void ui_home(bool on)
+{
+	lock();
+	set_home(on);
+	unlock();
+}
+
+bool ui_home_active(void) { return home; }
+
+#define HOME_AFTER_MS 60000
+
 static void idle_timer_cb(lv_timer_t *t)
 {
 	uint32_t idle = lv_display_get_inactive_time(NULL);
+	/* Untouched for a minute: back to the eyes, unless something waits for an answer or text is being typed. */
+	if (!home && idle > HOME_AFTER_MS && !waiting()) set_home(true);
 	if (!dimmed && idle > 90000) {
 		dimmed = true;
 		eyes_pause(true);
@@ -186,6 +202,22 @@ void ui_brightness(int pct)
 	lock();
 	bright = pct < 5 ? 5 : pct > 100 ? 100 : pct;
 	apply_brightness();
+	unlock();
+}
+
+void ui_button(void)
+{
+	lock();
+	if (dimmed || lv_display_get_inactive_time(NULL) > 30000) {
+		/* The first press wakes a dark or dim screen. */
+		lv_display_trigger_activity(NULL);
+		dimmed = false;
+		eyes_pause(false);
+		apply_brightness();
+	} else {
+		lv_display_trigger_activity(NULL);
+		set_home(!home);
+	}
 	unlock();
 }
 
@@ -226,7 +258,8 @@ void ui_toast(const char *text)
 		lv_label_set_long_mode(toast_obj, LV_LABEL_LONG_MODE_WRAP);
 	}
 	lv_label_set_text(toast_obj, text);
-	lv_obj_align(toast_obj, LV_ALIGN_TOP_MID, 0, TOP);
+	if (home) lv_obj_align(toast_obj, LV_ALIGN_BOTTOM_MID, 0, -56);
+	else lv_obj_align(toast_obj, LV_ALIGN_TOP_MID, 0, TOP);
 	lv_obj_remove_flag(toast_obj, LV_OBJ_FLAG_HIDDEN);
 	lv_timer_create(toast_hide, 2600, NULL);
 	unlock();
@@ -1010,9 +1043,23 @@ static struct {
 	bool multi;
 } ask;
 
+/* Where the eyes go now: small over an open ask, big on the home, else where the screen wants them. */
+static eyes_layout_t want_layout(void)
+{
+	if (ask.overlay && !lv_obj_has_flag(ask.overlay, LV_OBJ_FLAG_HIDDEN)) return EYES_MINI;
+	if (home) return EYES_FULL;
+	return screen_eyes;
+}
+
+/* Something on screen waits for the user: an ask, a confirmation, the keyboard or an update. */
+static bool waiting(void)
+{
+	lv_obj_t *act = lv_screen_active();
+	return ask.id[0] || confirm_obj || act == kb_scr || (ota_arc && lv_obj_get_screen(ota_arc) == act);
+}
+
 static void ask_destroy(void)
 {
-	if (ask.overlay) eyes_layout(screen_eyes);
 	if (ask.overlay) lv_obj_delete_async(ask.overlay);
 	ask.overlay = NULL;
 	cJSON_Delete(ask.qs);
@@ -1020,6 +1067,7 @@ static void ask_destroy(void)
 	ask.qs = NULL;
 	ask.answers = NULL;
 	ask.id[0] = 0;
+	eyes_layout(want_layout());
 }
 
 static void ask_send(const char *kind, cJSON *answers)
@@ -1138,7 +1186,7 @@ static void multi_done_cb(lv_event_t *e)
 static void other_cb(lv_event_t *e)
 {
 	lv_obj_add_flag(ask.overlay, LV_OBJ_FLAG_HIDDEN);
-	eyes_layout(screen_eyes);
+	eyes_layout(want_layout());
 	app_post(EV_UI_COMPOSE, 1, NULL);
 }
 
@@ -1279,7 +1327,7 @@ static int edge_x(int y)
 /* What a swipe moves: the confirmation when one is open, else the screen, unless the screen has nowhere to go back. */
 static lv_obj_t *swipe_target(void)
 {
-	if (ask.id[0]) return NULL;
+	if (home || ask.id[0]) return NULL;
 	if (confirm_obj) return confirm_obj;
 	lv_obj_t *a = lv_screen_active();
 	if (a == chat_scr || (ota_arc && lv_obj_get_screen(ota_arc) == a)) return NULL;
@@ -1395,6 +1443,16 @@ void ui_init(int brightness)
 	f_title = ttf(true, 28, &lv_font_montserrat_28);
 	f_big = ttf(true, 40, &lv_font_montserrat_40);
 	build_chat();
+	/* Under every screen: black, so nothing light shows through while a screen slides away. */
+	lv_obj_set_style_bg_color(lv_layer_bottom(), lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(lv_layer_bottom(), LV_OPA_COVER, 0);
+	home_obj = lv_obj_create(lv_layer_top());
+	lv_obj_remove_style_all(home_obj);
+	lv_obj_set_size(home_obj, SCR, SCR);
+	lv_obj_set_style_bg_color(home_obj, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(home_obj, LV_OPA_COVER, 0);
+	lv_obj_add_flag(home_obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
+	lv_obj_remove_flag(home_obj, LV_OBJ_FLAG_SCROLLABLE);
 	eyes_init();
 	hook_touch();
 	lv_timer_create(idle_timer_cb, 500, NULL);

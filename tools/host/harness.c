@@ -98,6 +98,10 @@ int main(void)
 	(void)fb;
 	ui_init(60);
 	step("init"); run(300);
+	ui_home(true); run(1500); shot("home"); step("home");
+	ui_ask_tool("h1", "Bash", "ls", "d"); run(600); shot("home_ask"); ui_ask_close("h1"); run(600);
+	ui_button(); run(800); step("button: ui"); ui_button(); run(800); step("button: home");
+	ui_home(false); run(300);
 	/* Boot: several status screens in quick succession, then the chat, then a status again at once. */
 	ui_status(NULL, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);
 	ui_status(NULL, "Connecting to Yena", "https://x", true, "Server", MENU_SERVER, "Wi-Fi", MENU_WIFI);
@@ -125,6 +129,7 @@ int main(void)
 	ui_toast("Paired"); run(3000);
 	for (int i = 0; i < 400; i++) run(250);
 	step("100 s idle");
+	printf("home after idle: %d\n", ui_home_active());
 	tx = 200; ty = 300; run(100); tx = -1; run(500);
 	step("wake");
 	printf("events:"); for (int i = 0; i < nev; i++) printf(" %d/%d", evs[i].t, evs[i].i); printf("\n");

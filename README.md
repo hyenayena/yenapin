@@ -12,6 +12,9 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena.
 - Eyes: two eyes live above every screen (small over the keyboard and asks, big during an update). Emotions come from
   yena (edited on its `/pin/eyes` page) and three are built in; Settings → Emotions plays one and keeps it.
+- Home: a set-up pin shows only its eyes, big, until the button (the power key, or BOOT) is pressed; the button
+  toggles back, and a minute without touches returns to the eyes (not while an ask, a confirmation, the keyboard or
+  an update is open). Asks come up over the eyes. The first press on a dark or dim screen only wakes it.
 - Back: swipe from the left edge (the screen follows your finger); there are no Back buttons.
 - The screen dims after 30 s and turns off after 90 s without touches (AMOLED burn-in); a touch or an ask wakes it.
 

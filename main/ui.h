@@ -39,6 +39,11 @@ typedef enum {
 void ui_init(int brightness);
 void ui_brightness(int pct);
 void ui_wake(void);
+/* The home shows only the eyes (asks still come up over it); the button toggles it, a minute untouched returns to it. */
+void ui_home(bool on);
+bool ui_home_active(void);
+/* The hardware button: wakes a dark screen, else toggles the home. */
+void ui_button(void);
 
 /* Every ui_* call below takes the display lock itself: call them from the app task only. */
 void ui_status(const char *icon, const char *title, const char *text, bool spinner,

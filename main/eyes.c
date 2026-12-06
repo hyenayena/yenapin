@@ -523,6 +523,10 @@ void eyes_layout(eyes_layout_t layout)
 		lay_ty = 24;
 		lay_ts = 0.3f;
 		break;
+	case EYES_FULL:
+		lay_ty = 233;
+		lay_ts = 1.75f;
+		break;
 	case EYES_CENTER:
 		lay_ty = 200;
 		lay_ts = 1.25f;

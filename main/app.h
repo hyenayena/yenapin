@@ -23,6 +23,7 @@ typedef enum {
 	EV_OTA_PROGRESS,     /* i: percent */
 	EV_OTA_FAIL,         /* data: reason */
 	EV_BATTERY,          /* i: battery_pack() */
+	EV_BUTTON,           /* i: 0 the power key, 1 BOOT */
 	EV_UI_EMOTION,       /* data: name picked on the emotions page */
 } app_event_type_t;
 
