@@ -15,7 +15,7 @@ static const char *TAG = "eyes";
 
 enum {
 	P_OPEN, P_W, P_H, P_R, P_TILT, P_TOP, P_BOTTOM, P_GX, P_GY, P_SHINE, P_GAP, P_PUPIL,
-	P_Y, P_ASYM, P_WINK, P_HEART, P_STAR, P_KO, P_TEAR, P_BLUSH, P_SHAKE,
+	P_Y, P_X, P_ASYM, P_WINK, P_HEART, P_STAR, P_KO, P_TEAR, P_SHAKE,
 	P_CR, P_CG, P_CB, P_COUNT
 };
 
@@ -26,28 +26,36 @@ typedef struct {
 } key_t;
 
 #define MAX_KEYS 12
+#define MAX_ANIMS 3
 
+/* One animation: key poses over a loop. */
+typedef struct {
+	int n;
+	float loop;
+	key_t keys[MAX_KEYS];
+} anim_t;
+
+/* An emotion plays its animations in a random order, one loop at a time: the first from "loop"/"keys", the others
+ * from "more" (older firmware reads only the first). */
 typedef struct {
 	char name[EYES_NAME + 1];
 	bool builtin;
-	int n;
-	float loop;
+	int na;
 	float blink_min, blink_max;
 	float wander;
 	float bounce; /* 0: settle softly, 1: spring past and back like a cartoon */
-	key_t keys[MAX_KEYS];
+	anim_t anims[MAX_ANIMS];
 } emotion_t;
 
 /* Ranges and defaults match the pin module's POSE (src/emotions.ts). */
 static const float NEUTRAL[P_COUNT] = {1, 92, 104, 0.9f, 0, 0, 0, 0, 0, 0.8f, 150, 0.5f, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1};
-static const float LO[P_COUNT] = {0, 24, 16, 0, -45, 0, 0, -1, -1, 0, 60, 0, -60, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0, 0};
-static const float HI[P_COUNT] = {1, 170, 190, 1, 45, 0.95f, 0.95f, 1, 1, 1, 260, 0.9f, 60, 1, 1, 1, 1, 1, 1, 1, 12, 1, 1, 1};
+static const float LO[P_COUNT] = {0, 24, 16, 0, -45, 0, 0, -1, -1, 0, 60, 0, -80, -80, -1, -1, 0, 0, 0, 0, 0, 0, 0, 0};
+static const float HI[P_COUNT] = {1, 170, 190, 1, 45, 0.95f, 0.95f, 1, 1, 1, 260, 0.9f, 80, 80, 1, 1, 1, 1, 1, 1, 12, 1, 1, 1};
 static const char *const FIELD[P_COUNT] = {"open", "w", "h", "r", "tilt", "top", "bottom", "gx", "gy", "shine", "gap", "pupil",
-					   "y", "asym", "wink", "heart", "star", "ko", "tear", "blush", "shake", NULL, NULL, NULL};
+					   "y", "x", "asym", "wink", "heart", "star", "ko", "tear", "shake", NULL, NULL, NULL};
 
 #define C_HEART 0xFF3D6E
 #define C_TEAR 0x6EC6FF
-#define C_BLUSH 0xFF5C8A
 #define C_STAR 0xFFC93C
 
 /* A look moves the pupils inside the eyes and the eyes a little (at scale 1, for gx/gy = 1). */
@@ -66,7 +74,8 @@ extern const uint8_t sleepy_json_end[] asm("_binary_sleepy_json_end");
 static emotion_t *list;
 static int count;
 static int cur = -1;
-static float etime;
+static float etime; /* seconds into the playing animation */
+static int anim;    /* which one */
 
 typedef struct {
 	float x, v;
@@ -80,7 +89,7 @@ static float look_x, look_y;
 static int64_t look_until, next_glance, next_blink;
 static float blink_t = -1; /* seconds into a blink, or < 0 */
 static bool blink_twice;
-static float breath;
+static float breath, breath_t;
 static bool paused;
 static int64_t last_us;
 
@@ -123,29 +132,19 @@ static bool valid_name(const char *s)
 	return true;
 }
 
-static bool parse(const cJSON *j, emotion_t *e)
+static bool parse_anim(const cJSON *j, const float *rgb, anim_t *a)
 {
-	const cJSON *name = cJSON_GetObjectItemCaseSensitive(j, "name");
 	const cJSON *keys = cJSON_GetObjectItemCaseSensitive(j, "keys");
-	if (!cJSON_IsString(name) || !valid_name(name->valuestring) || !cJSON_IsArray(keys)) return false;
-	memset(e, 0, sizeof(*e));
-	strlcpy(e->name, name->valuestring, sizeof(e->name));
-	float rgb[3] = {NEUTRAL[P_CR], NEUTRAL[P_CG], NEUTRAL[P_CB]};
-	const cJSON *color = cJSON_GetObjectItemCaseSensitive(j, "color");
-	if (cJSON_IsString(color)) parse_color(color->valuestring, rgb);
-	e->loop = clampf(num(j, "loop", 4), 0.2f, 60);
-	const cJSON *blink = cJSON_GetObjectItemCaseSensitive(j, "blink");
-	e->blink_min = clampf((float)(cJSON_IsNumber(cJSON_GetArrayItem(blink, 0)) ? cJSON_GetArrayItem(blink, 0)->valuedouble : 3), 0, 60);
-	e->blink_max = clampf((float)(cJSON_IsNumber(cJSON_GetArrayItem(blink, 1)) ? cJSON_GetArrayItem(blink, 1)->valuedouble : 6), e->blink_min, 60);
-	e->wander = clampf(num(j, "wander", 0.3f), 0, 1);
-	e->bounce = clampf(num(j, "bounce", 0), 0, 1);
+	if (!cJSON_IsArray(keys)) return false;
+	a->n = 0;
+	a->loop = clampf(num(j, "loop", 4), 0.2f, 60);
 	const cJSON *k;
 	float last_t = -1;
 	cJSON_ArrayForEach(k, keys)
 	{
-		if (e->n >= MAX_KEYS) break;
-		key_t *key = &e->keys[e->n];
-		key->t = clampf(num(k, "t", 0), 0, e->loop);
+		if (a->n >= MAX_KEYS) break;
+		key_t *key = &a->keys[a->n];
+		key->t = clampf(num(k, "t", 0), 0, a->loop);
 		if (key->t < last_t) return false;
 		last_t = key->t;
 		const cJSON *ease = cJSON_GetObjectItemCaseSensitive(k, "ease");
@@ -154,9 +153,35 @@ static bool parse(const cJSON *j, emotion_t *e)
 		key->v[P_CR] = rgb[0];
 		key->v[P_CG] = rgb[1];
 		key->v[P_CB] = rgb[2];
-		e->n++;
+		a->n++;
 	}
-	return e->n > 0;
+	return a->n > 0;
+}
+
+static bool parse(const cJSON *j, emotion_t *e)
+{
+	const cJSON *name = cJSON_GetObjectItemCaseSensitive(j, "name");
+	if (!cJSON_IsString(name) || !valid_name(name->valuestring)) return false;
+	memset(e, 0, sizeof(*e));
+	strlcpy(e->name, name->valuestring, sizeof(e->name));
+	float rgb[3] = {NEUTRAL[P_CR], NEUTRAL[P_CG], NEUTRAL[P_CB]};
+	const cJSON *color = cJSON_GetObjectItemCaseSensitive(j, "color");
+	if (cJSON_IsString(color)) parse_color(color->valuestring, rgb);
+	const cJSON *blink = cJSON_GetObjectItemCaseSensitive(j, "blink");
+	e->blink_min = clampf((float)(cJSON_IsNumber(cJSON_GetArrayItem(blink, 0)) ? cJSON_GetArrayItem(blink, 0)->valuedouble : 3), 0, 60);
+	e->blink_max = clampf((float)(cJSON_IsNumber(cJSON_GetArrayItem(blink, 1)) ? cJSON_GetArrayItem(blink, 1)->valuedouble : 6), e->blink_min, 60);
+	e->wander = clampf(num(j, "wander", 0.3f), 0, 1);
+	e->bounce = clampf(num(j, "bounce", 0), 0, 1);
+	if (!parse_anim(j, rgb, &e->anims[0])) return false;
+	e->na = 1;
+	const cJSON *more = cJSON_GetObjectItemCaseSensitive(j, "more");
+	const cJSON *m;
+	cJSON_ArrayForEach(m, more)
+	{
+		if (e->na >= MAX_ANIMS) break;
+		if (parse_anim(m, rgb, &e->anims[e->na])) e->na++;
+	}
+	return true;
 }
 
 static int find(const char *name)
@@ -168,7 +193,7 @@ static int find(const char *name)
 
 bool eyes_define(const cJSON *json)
 {
-	emotion_t e;
+	static emotion_t e; /* too big for a task's stack; only the LVGL side calls this */
 	if (!list || !parse(json, &e)) return false;
 	int i = find(e.name);
 	if (i < 0) {
@@ -178,7 +203,10 @@ bool eyes_define(const cJSON *json)
 		e.builtin = list[i].builtin;
 	}
 	list[i] = e;
-	if (i == cur) etime = 0;
+	if (i == cur) {
+		etime = 0;
+		anim = 0;
+	}
 	return true;
 }
 
@@ -219,6 +247,7 @@ bool eyes_play(const char *name)
 	if (i != cur) {
 		cur = i;
 		etime = 0;
+		anim = 0;
 		next_blink = esp_timer_get_time() + (int64_t)(rnd(0.4f, 1.2f) * 1e6f);
 	}
 	return true;
@@ -238,8 +267,8 @@ static void load_builtin(const uint8_t *start, const uint8_t *end)
 
 static float smooth(float x) { return x * x * (3 - 2 * x); }
 
-/* The pose an emotion asks for at time t of its loop; the last key glides back to the first. */
-static void sample(const emotion_t *e, float t, float *out)
+/* The pose an animation asks for at time t of its loop; the last key glides back to the first. */
+static void sample(const anim_t *e, float t, float *out)
 {
 	if (e->n == 1) {
 		memcpy(out, e->keys[0].v, sizeof(float) * P_COUNT);
@@ -328,7 +357,7 @@ static eye_t eye_of(const frame_t *f, int side)
 	e.w = f->v[P_W] * s * e.k * (1 + f->breath * 0.5f);
 	e.full_h = f->v[P_H] * s * e.k * f->v[P_OPEN];
 	e.h = e.full_h * f->blink * (1 - wink) * (1 - f->v[P_KO]) * (1 + f->breath);
-	e.ex = f->cx + side * f->v[P_GAP] * s * 0.5f + f->v[P_GX] * GAZE_X * s;
+	e.ex = f->cx + f->v[P_X] * s + side * f->v[P_GAP] * s * 0.5f + f->v[P_GX] * GAZE_X * s;
 	e.ey = f->cy + f->v[P_Y] * s + f->v[P_GY] * GAZE_Y * s;
 	e.a.x1 = (int32_t)floorf(e.ex - e.w / 2);
 	e.a.x2 = (int32_t)ceilf(e.ex + e.w / 2);
@@ -337,17 +366,44 @@ static eye_t eye_of(const frame_t *f, int side)
 	return e;
 }
 
-/* Everything a frame can touch: the eyes at full height, plus room below for tears and blush. */
+/* Everything a frame can touch: the eyes at full height (a heart is as tall as the eye is wide), plus room below for
+ * tears. */
 static void bounds(const frame_t *f, lv_area_t *out)
 {
 	eye_t l = eye_of(f, -1), r = eye_of(f, 1);
-	float hh = LV_MAX(l.full_h, r.full_h) * 0.5f + 6;
-	float below = (f->v[P_TEAR] > 0.01f || f->v[P_BLUSH] > 0.01f) ? hh * 2.4f : hh;
+	float hh = LV_MAX(LV_MAX(l.full_h, r.full_h), LV_MAX(l.w, r.w) * 1.1f) * 0.5f + 6;
+	float below = f->v[P_TEAR] > 0.01f ? hh * 2.4f : hh;
 	float sh = f->v[P_SHAKE] * f->s + 2;
 	out->x1 = (int32_t)(LV_MIN(l.ex - l.w * 0.6f, r.ex - r.w * 0.6f) - sh);
 	out->x2 = (int32_t)(LV_MAX(l.ex + l.w * 0.6f, r.ex + r.w * 0.6f) + sh);
 	out->y1 = (int32_t)(LV_MIN(l.ey, r.ey) - hh - sh);
 	out->y2 = (int32_t)(LV_MAX(l.ey, r.ey) + below + sh);
+}
+
+/* How far the farthest point of the eyes is from the middle of the round screen (corners rounded off). */
+static float reach(const frame_t *f)
+{
+	float far = 0;
+	for (int side = -1; side <= 1; side += 2) {
+		eye_t e = eye_of(f, side);
+		float hw = e.w * (f->v[P_HEART] > 0.01f ? 0.55f : 0.5f);
+		float hh = LV_MAX(e.full_h, e.w * f->v[P_HEART]) * 0.5f;
+		float rr = f->v[P_R] * LV_MIN(hw, hh) * 0.293f;
+		float dx = fabsf(e.ex - LV_HOR_RES / 2) + hw - rr, dy = fabsf(e.ey - LV_VER_RES / 2) + hh - rr;
+		far = LV_MAX(far, sqrtf(dx * dx + dy * dy));
+	}
+	return far;
+}
+
+/* Shrinks the pair until it fits inside the round screen, whatever an emotion asks for. */
+#define FIT_R (LV_HOR_RES / 2 - 8)
+static void fit(frame_t *f)
+{
+	for (int i = 0; i < 6; i++) {
+		float d = reach(f);
+		if (d <= FIT_R) return;
+		f->s *= clampf(FIT_R / d, 0.7f, 0.999f);
+	}
 }
 
 static bool intersect(lv_area_t *out, const lv_area_t *a, const lv_area_t *b)
@@ -386,12 +442,16 @@ static void blob(lv_layer_t *layer, lv_color_t c, lv_opa_t opa, float cx, float 
 	lv_draw_rect(layer, &d, &a);
 }
 
-static void heart(lv_layer_t *layer, lv_color_t c, float x, float y, float size)
+/* A symmetric heart w wide and h tall: two circles on the upper sides of a square turned 45 degrees and its lower
+ * half (the upper half lies inside the circles), so the pieces meet without a seam. */
+static void heart(lv_layer_t *layer, lv_color_t c, float x, float y, float w, float h)
 {
-	if (size < 3) return;
-	blob(layer, c, LV_OPA_COVER, x - size * 0.24f, y - size * 0.12f, size * 0.54f, size * 0.54f);
-	blob(layer, c, LV_OPA_COVER, x + size * 0.24f, y - size * 0.12f, size * 0.54f, size * 0.54f);
-	triangle(layer, c, LV_OPA_COVER, x - size * 0.49f, y - size * 0.04f, x + size * 0.49f, y - size * 0.04f, x, y + size * 0.5f);
+	if (w < 3 || h < 3) return;
+	float dx = w / 2.414f, dy = h / 2.207f;
+	float y0 = y + 0.1035f * dy;
+	blob(layer, c, LV_OPA_COVER, x - dx / 2, y0 - dy / 2, dx * 1.414f, dy * 1.414f);
+	blob(layer, c, LV_OPA_COVER, x + dx / 2, y0 - dy / 2, dx * 1.414f, dy * 1.414f);
+	triangle(layer, c, LV_OPA_COVER, x - dx, y0, x + dx, y0, x, y0 + dy);
 }
 
 static void star(lv_layer_t *layer, lv_color_t c, float x, float y, float size)
@@ -427,12 +487,7 @@ static void draw_eye(lv_layer_t *layer, const frame_t *f, int side)
 	lv_area_t a = e.a;
 	lv_color_t c = lv_color_make((uint8_t)(f->v[P_CR] * 255), (uint8_t)(f->v[P_CG] * 255), (uint8_t)(f->v[P_CB] * 255));
 
-	/* Blush and tears sit outside the eye, so they come first and the eye stays over them. */
-	float blush = f->v[P_BLUSH];
-	if (blush > 0.01f) {
-		float bw = f->v[P_W] * f->s * e.k * 0.8f;
-		blob(layer, lv_color_hex(C_BLUSH), (lv_opa_t)(clampf(blush * 1.3f, 0, 1) * 220), ex + side * bw * 0.2f, ey + e.full_h * 0.6f, bw, bw * 0.36f);
-	}
+	/* A tear runs outside the eye, so it comes first and the eye stays over it. */
 	float tear = f->v[P_TEAR];
 	if (tear > 0.02f && tear < 0.98f) {
 		/* A drop from the outer corner that grows, runs down the cheek and fades. */
@@ -459,6 +514,24 @@ static void draw_eye(lv_layer_t *layer, const frame_t *f, int side)
 		lv_color_t wc = lv_color_mix(c, lv_color_black(), (uint8_t)(clampf((wink - 0.4f) / 0.4f, 0, 1) * 255));
 		stroke(layer, wc, t, ex - cw, ey + ch * 0.5f, ex, ey - ch * 0.5f);
 		stroke(layer, wc, t, ex, ey - ch * 0.5f, ex + cw, ey + ch * 0.5f);
+	}
+	/* In love the whole eye turns into a heart: the eye shrinks away inside it as the heart grows. */
+	float hv = f->v[P_HEART];
+	if (hv > 0.01f) {
+		/* As wide as the eye, as tall as that; a blink squashes it like the eye. */
+		float hw = w * 1.1f * hv, hh = hw * 0.92f * (e.full_h > 1 ? h / e.full_h : 0);
+		heart(layer, lv_color_hex(C_HEART), ex, ey, hw, hh);
+		float sh = f->v[P_SHINE];
+		if (sh > 0.02f && hw > 20) {
+			float d = hw * 0.16f;
+			blob(layer, c, (lv_opa_t)(clampf(sh * 1.6f, 0, 1) * 220 * hv), ex - hw * 0.24f, ey - hh * 0.22f, d, d * 0.8f);
+		}
+		w *= 1 - hv;
+		h *= 1 - hv;
+		a.x1 = (int32_t)floorf(ex - w / 2);
+		a.x2 = (int32_t)ceilf(ex + w / 2);
+		a.y1 = (int32_t)floorf(ey - h / 2);
+		a.y2 = (int32_t)ceilf(ey + h / 2);
 	}
 	if (h < 1 || w < 1) return;
 
@@ -488,10 +561,9 @@ static void draw_eye(lv_layer_t *layer, const frame_t *f, int side)
 		}
 		float px = ex + gx * LV_MAX(0, w - pd) * 0.42f;
 		float py = ey + gy * LV_MAX(0, e.full_h - pd) * 0.42f;
-		float hv = f->v[P_HEART], sv = f->v[P_STAR];
-		float round = pd * clampf(1 - hv - sv, 0, 1);
+		float sv = f->v[P_STAR];
+		float round = pd * clampf(1 - sv, 0, 1);
 		blob(layer, lv_color_black(), LV_OPA_COVER, px, py, round, round);
-		heart(layer, lv_color_hex(C_HEART), px, py, pd * 1.25f * hv);
 		star(layer, lv_color_hex(C_STAR), px, py, pd * 1.35f * sv);
 		/* The light spot: on the round pupil and the heart, not on a star (it would cut its points). */
 		float shine = f->v[P_SHINE] * clampf(1 - sv * 1.5f, 0, 1);
@@ -555,10 +627,17 @@ static void tick(lv_timer_t *t)
 	last_us = now;
 	if (paused || cur < 0) return;
 	const emotion_t *em = &list[cur];
+	if (anim >= em->na) anim = 0;
 	etime += dt;
+	if (etime >= em->anims[anim].loop) {
+		/* One loop done: the next animation, another one when there is a choice. */
+		etime = fmodf(etime, em->anims[anim].loop);
+		if (em->na > 1) anim = (anim + 1 + (int)(esp_random() % (em->na - 1))) % em->na;
+		if (etime >= em->anims[anim].loop) etime = 0;
+	}
 
 	float target[P_COUNT];
-	sample(em, etime, target);
+	sample(&em->anims[anim], etime, target);
 
 	/* Small glances: somewhere near the middle at irregular times, quick like real eyes. */
 	if (now >= next_glance) {
@@ -598,7 +677,8 @@ static void tick(lv_timer_t *t)
 	}
 	spring(&lay_y, lay_ty, 9, 1, dt);
 	spring(&lay_s, lay_ts, 9, 1, dt);
-	breath = sinf(etime * 2 * (float)M_PI / 4.2f) * 0.012f;
+	breath_t += dt;
+	breath = sinf(breath_t * 2 * (float)M_PI / 4.2f) * 0.012f;
 
 	frame_t next;
 	float shake = clampf(sp[P_SHAKE].x, 0, HI[P_SHAKE]) * lay_s.x;
@@ -608,6 +688,7 @@ static void tick(lv_timer_t *t)
 	next.blink = blink_factor(dt, now);
 	next.breath = breath;
 	for (int p = 0; p < P_COUNT; p++) next.v[p] = clampf(sp[p].x, LO[p], HI[p]);
+	fit(&next);
 
 	lv_area_t now_box;
 	bounds(&next, &now_box);
@@ -666,7 +747,7 @@ void eyes_init(void)
 	cur = find("calm");
 	if (cur >= 0) {
 		float start[P_COUNT];
-		sample(&list[cur], 0, start);
+		sample(&list[cur].anims[0], 0, start);
 		for (int p = 0; p < P_COUNT; p++) sp[p].x = start[p];
 	}
 	lay_y.x = lay_ty;

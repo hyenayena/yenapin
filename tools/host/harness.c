@@ -119,12 +119,11 @@ int main(void)
 		ui_eyes_define(j);
 		cJSON_Delete(j);
 		ui_eyes_play(name);
-		run(1400);
-		snprintf(shotname, sizeof shotname, "eyes_%s", name);
-		shot(shotname);
-		run(650);
-		snprintf(shotname, sizeof shotname, "eyes_%s_2", name);
-		shot(shotname);
+		for (int k = 0; k < 3; k++) {
+			run(k ? 730 : 1100);
+			snprintf(shotname, sizeof shotname, "eyes_%s_%d", name, k);
+			shot(shotname);
+		}
 	}
 	if (dp) closedir(dp);
 	ui_eyes_play("calm");
