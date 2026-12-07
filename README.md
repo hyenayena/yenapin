@@ -34,10 +34,10 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   toggles back, and a minute without touches returns to the eyes (not while an ask, a confirmation, the keyboard or
   an update is open). Asks come up over the eyes. The first press or touch on a dark screen only wakes it.
 - Back: swipe from the left edge (the screen follows your finger); there are no Back buttons.
-- The character lives inside the pin: after 90 s without touches (no dim step before) it looks aside, gets sleepy and
-  walks off into the depth, smaller and to one side, and the screen goes dark (AMOLED burn-in). A touch, the button or
-  an ask wakes the screen and it comes back from the depth on the other side, opens its eyes and looks around (also at
-  power on); a touch while it is leaving calls it back.
+- The character lives inside the pin: after 90 s without touches (no dim step before) it looks to one side and walks
+  out past the edge of the screen, bobbing with its steps, and the screen goes dark (AMOLED burn-in). A touch, the
+  button or an ask wakes the screen and it walks back in from the other side, settles and looks back where it came
+  from (also at power on); a touch while it is leaving calls it back.
 
 ## First start
 1. Choose your Wi-Fi and type its password.

@@ -115,11 +115,13 @@ enum { HERE, LEAVING, GONE, ARRIVING };
 static int away = HERE;
 static float away_t;  /* seconds into the leave or the arrival */
 static float away_side = 1; /* the side it leaves towards; it comes back from the other one */
-static spring_t pres;     /* 1 here, 0 gone: the pair's scale is multiplied by it */
 static spring_t drift;    /* sideways offset while it goes or comes, at scale 1 */
-static float pres_from;   /* where a leave started (an arrival cut short leaves from there) */
-#define LEAVE_S 1.1f
-#define ARRIVE_S 1.4f
+static float walk_t;      /* the phase of its steps */
+static float leave_from;  /* where a leave started (one that cuts an arrival short starts on the way) */
+#define LEAVE_S 1.3f
+#define ARRIVE_S 1.6f
+/* far enough to be past the edge of the round screen in every layout (at scale 1: x1.5 on the home) */
+#define WALK_OUT 330.0f
 
 typedef struct {
 	eye_geo_t geo;
@@ -846,59 +848,58 @@ static void tick(lv_timer_t *t)
 	breath_t += dt;
 	breath = sinf(breath_t * 2 * (float)M_PI / 4.2f) * 0.012f;
 
-	/* Leaving and coming back (see eyes_leave): a look aside and sleepy lids, then smaller and to the side as it goes
-	 * deeper; it comes back squinting, pops out with a little spring, opens wide and looks around. */
-	float lids = 1;
+	/* Leaving and coming back (see eyes_leave): it looks where it is going and walks out past the edge, the pair bobbing
+	 * with its steps; it walks in from the other side, slows down with a little overshoot, then looks around. */
 	if (away == LEAVING) {
 		away_t += dt;
-		float u = clampf(away_t / LEAVE_S, 0, 1);
-		look_x = away_side * 0.85f;
-		look_y = 0.2f;
+		look_x = away_side * 0.9f;
+		look_y = 0.05f;
 		look_until = now + 200000;
-		lids = 1 - 0.5f * smooth(clampf(u / 0.35f, 0, 1));
-		float k = clampf((u - 0.3f) / 0.7f, 0, 1);
-		pres.x = pres_from * (1 - k * k);
-		pres.v = 0;
-		drift.x = away_side * 110 * smooth(k);
-		drift.v = 0;
-		if (u >= 1) away = GONE;
+		/* a moment to look, then off, faster and faster */
+		float k = clampf((away_t - 0.3f) / (LEAVE_S - 0.3f), 0, 1);
+		float x = leave_from + (away_side * WALK_OUT - leave_from) * k * k;
+		drift.v = (x - drift.x) / dt;
+		drift.x = x;
+		if (k >= 1) away = GONE;
 	} else if (away == ARRIVING) {
 		away_t += dt;
-		spring(&pres, 1, 9, 0.5f, dt);
-		spring(&drift, 0, 7, 0.8f, dt);
-		/* squinting on the way (closed eyes would not show it coming), wide open once close */
-		lids = 0.4f + 0.6f * smooth(clampf((away_t - 0.25f) / 0.3f, 0, 1));
-		/* once open: a quick look around, as if checking where it is */
-		if (away_t >= 0.65f && away_t - dt < 0.65f) {
+		spring(&drift, 0, 6, 0.7f, dt);
+		if (away_t < 0.7f) {
+			/* looking where it walks */
+			look_x = clampf(drift.v / 400, -0.9f, 0.9f);
+			look_y = 0.05f;
+			look_until = now + 150000;
+		} else if (away_t - dt < 0.9f && away_t >= 0.9f) {
+			/* there: a look back where it came from, as if checking the way */
 			look_x = -away_side * 0.7f;
-			look_y = -0.15f;
+			look_y = -0.1f;
 			look_until = now + 450000;
 		}
 		if (away_t >= ARRIVE_S) {
 			away = HERE;
-			pres.x = 1;
-			pres.v = 0;
 			drift.x = drift.v = 0;
 		}
 	}
-	if (away == GONE) {
-		pres.x = 0;
-		lids = 0;
-	}
+	/* steps: the pair bobs while it walks, more the faster it goes */
+	float pace = clampf(fabsf(drift.v) / 300, 0, 1);
+	walk_t += dt * (2 + 3 * pace);
+	float step = away == HERE ? 0 : -fabsf(sinf(walk_t * (float)M_PI)) * 14 * pace;
 
 	frame_t f;
 	float shake = clampf(sp[P_SHAKE].x, 0, HI[P_SHAKE]) * lay_s.x;
-	f.cx = LV_HOR_RES / 2 + drift.x * lay_s.x + (shake > 0.1f ? rnd(-shake, shake) : 0);
+	f.cx = LV_HOR_RES / 2 + (shake > 0.1f ? rnd(-shake, shake) : 0);
 	/* breathing: the pair rises and sinks a little */
-	f.cy = lay_y.x + breath * 160 * lay_s.x + (shake > 0.1f ? rnd(-shake, shake) * 0.6f : 0);
-	f.s = lay_s.x * fmaxf(0, pres.x);
-	f.blink = blink_factor(dt, now) * lids;
+	f.cy = lay_y.x + breath * 160 * lay_s.x + step * lay_s.x + (shake > 0.1f ? rnd(-shake, shake) * 0.6f : 0);
+	f.s = lay_s.x;
+	f.blink = blink_factor(dt, now);
 	f.breath = breath;
 	for (int p = 0; p < P_COUNT; p++) f.v[p] = clampf(sp[p].x, LO[p], HI[p]);
 	fit(&f);
+	/* after fit: walking past the edge must not shrink the pair */
+	f.cx += drift.x * lay_s.x;
 
-	if (f.s < 0.02f) {
-		/* too far in to see: nothing is drawn */
+	if (away == GONE) {
+		/* out of sight: nothing is drawn */
 		for (int i = 0; i < 2; i++)
 			if (eye[i].shown) {
 				invalidate(eye[i].rect);
@@ -908,7 +909,7 @@ static void tick(lv_timer_t *t)
 		return;
 	}
 	if (mark && away == HERE && lv_obj_has_flag(mark, LV_OBJ_FLAG_HIDDEN)) show_mark();
-	if (mark && away != HERE && pres.x < 0.6f) lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
+	if (mark && away != HERE) lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
 
 	eye_geo_t g[2];
 	geometry(&f, -1, &g[0]);
@@ -967,9 +968,9 @@ void eyes_leave(void)
 	if (away == LEAVING || away == GONE) return;
 	away = LEAVING;
 	away_t = 0;
-	pres_from = clampf(pres.x, 0, 1.2f);
-	away_side = rnd(0, 1) < 0.5f ? -1 : 1;
-	blink_t = -1;
+	/* towards the nearer edge when it is already on its way in, else either */
+	away_side = fabsf(drift.x) > 1 ? (drift.x > 0 ? 1 : -1) : rnd(0, 1) < 0.5f ? -1 : 1;
+	leave_from = drift.x;
 }
 
 bool eyes_gone(void) { return away == GONE; }
@@ -978,10 +979,8 @@ void eyes_arrive(void)
 {
 	if (away == HERE || away == ARRIVING) return;
 	if (away == GONE) {
-		/* from the far side of the depth, on the other side from where it went */
-		pres.x = 0;
-		pres.v = 0;
-		drift.x = -away_side * 110;
+		/* in from the other side than the one it left by */
+		drift.x = -away_side * WALK_OUT;
 		drift.v = 0;
 	}
 	away = ARRIVING;
@@ -1007,9 +1006,8 @@ void eyes_init(void)
 	}
 	lay_y.x = lay_ty;
 	lay_s.x = lay_ts;
-	/* at power on it arrives too */
+	/* at power on it walks in too */
 	away = GONE;
-	pres.x = 0;
 	eyes_arrive();
 	int64_t now = esp_timer_get_time();
 	last_us = now;
