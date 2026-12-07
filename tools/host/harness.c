@@ -163,7 +163,7 @@ int main(void)
 	ui_chat_show(); run(500);
 	step("status storm");
 	ui_chat_add(true, "hello 😀"); ui_chat_add(false, "hi there"); ui_chat_delta("writing"); run(300); shot("chat");
-	ui_menu("0.2.0", NULL, 60); run(300); shot("menu"); step("menu");
+	ui_menu("0.2.0", NULL, 60, 90); run(300); shot("menu"); step("menu");
 	ui_emotions(); run(300); step("emotions");
 	ui_eyes_play("angry"); run(3000); shot("angry"); ui_eyes_play("sad"); run(3000); shot("sad"); ui_eyes_play("sleepy"); run(3000); shot("sleepy"); ui_eyes_play("calm"); run(2500); shot("calm"); step("emotions played");
 	swipe(233); step("swipe on emotions");

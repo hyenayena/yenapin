@@ -179,7 +179,7 @@ void ui_home(bool on)
 bool ui_home_active(void) { return home; }
 
 #define HOME_AFTER_MS 60000
-#define DARK_AFTER_MS 90000
+static uint32_t dark_after_ms = SCREEN_OFF_DEFAULT * 1000;
 
 /* The screen lights up and the character comes back (also when it was only on its way out). */
 static void wake(void)
@@ -198,7 +198,7 @@ static void idle_timer_cb(lv_timer_t *t)
 	/* Untouched for a minute: back to the eyes, unless something waits for an answer or text is being typed. */
 	if (!home && idle > HOME_AFTER_MS && !waiting()) set_home(true);
 	/* No dim step: full brightness until the character walks off into the pin, then dark (AMOLED burn-in). */
-	if (!dimmed && !leaving && idle > DARK_AFTER_MS) {
+	if (!dimmed && !leaving && idle > dark_after_ms) {
 		leaving = true;
 		eyes_leave();
 	} else if (leaving && idle < 1000) {
@@ -218,6 +218,13 @@ void ui_brightness(int pct)
 	lock();
 	bright = pct < 5 ? 5 : pct > 100 ? 100 : pct;
 	apply_brightness();
+	unlock();
+}
+
+void ui_screen_off(int sec)
+{
+	lock();
+	dark_after_ms = (uint32_t)(sec < 15 ? 15 : sec > 3600 ? 3600 : sec) * 1000;
 	unlock();
 }
 
@@ -627,7 +634,41 @@ static void bright_cb(lv_event_t *e)
 	app_post(EV_UI_BRIGHTNESS, lv_slider_get_value(sl), NULL);
 }
 
-void ui_menu(const char *fw, const char *update, int brightness)
+static const int OFF_S[] = {30, 60, 90, 180, 600};
+static const char *const OFF_LABEL[] = {"30s", "1m", "90s", "3m", "10m"};
+#define OFF_N ((int)(sizeof(OFF_S) / sizeof(OFF_S[0])))
+
+static void off_cb(lv_event_t *e)
+{
+	lv_obj_t *b = lv_event_get_target_obj(e);
+	lv_obj_t *row = lv_obj_get_parent(b);
+	for (uint32_t i = 0; i < lv_obj_get_child_count(row); i++) {
+		lv_obj_t *c = lv_obj_get_child(row, i);
+		lv_obj_set_style_bg_color(c, lv_color_hex(c == b ? C_USER : C_FAINT), 0);
+	}
+	app_post(EV_UI_SCREEN_OFF, OFF_S[(intptr_t)lv_event_get_user_data(e)], NULL);
+}
+
+/* "Screen off after": one button per time, the picked one lit. */
+static void screen_off_row(lv_obj_t *list, int screen_off)
+{
+	label(list, "Screen off after", f_small, C_DIM, 0);
+	lv_obj_t *row = lv_obj_create(list);
+	lv_obj_remove_style_all(row);
+	lv_obj_set_size(row, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
+	lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
+	lv_obj_set_style_pad_column(row, 6, 0);
+	lv_obj_remove_flag(row, LV_OBJ_FLAG_SCROLLABLE);
+	int pick = OFF_N - 1;
+	for (int i = OFF_N - 1; i >= 0; i--)
+		if (screen_off <= OFF_S[i]) pick = i;
+	for (int i = 0; i < OFF_N; i++) {
+		lv_obj_t *b = button(row, OFF_LABEL[i], 56, 48, i == pick ? C_USER : C_FAINT, C_TEXT);
+		lv_obj_add_event_cb(b, off_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+	}
+}
+
+void ui_menu(const char *fw, const char *update, int brightness, int screen_off)
 {
 	char buf[64];
 	lock();
@@ -647,6 +688,7 @@ void ui_menu(const char *fw, const char *update, int brightness)
 	lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
 	lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACCENT), LV_PART_KNOB);
 	lv_obj_add_event_cb(sl, bright_cb, LV_EVENT_RELEASED, NULL);
+	screen_off_row(list, screen_off);
 	if (update && update[0]) {
 		snprintf(buf, sizeof(buf), LV_SYMBOL_DOWNLOAD "  Update to %s", update);
 		menu_button(list, buf, MENU_UPDATE, 300, C_USER, C_ACCENT);

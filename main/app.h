@@ -13,6 +13,7 @@ typedef enum {
 	EV_UI_STOP,
 	EV_UI_BACK,
 	EV_UI_BRIGHTNESS,    /* i: percent */
+	EV_UI_SCREEN_OFF,    /* i: seconds without touches before the screen goes dark */
 	EV_UI_CONFIRM,       /* i: confirm purpose, data unused */
 	EV_WIFI_SCAN,        /* data: wifi_scan_t */
 	EV_WIFI_UP,

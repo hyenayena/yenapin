@@ -38,6 +38,8 @@ typedef enum {
 
 void ui_init(int brightness);
 void ui_brightness(int pct);
+/* Seconds without touches before the character walks off and the screen goes dark (clamped to 15 s .. 1 h). */
+void ui_screen_off(int sec);
 void ui_wake(void);
 /* The home shows only the eyes (asks still come up over it); the button toggles it, a minute untouched returns to it. */
 void ui_home(bool on);
@@ -51,7 +53,9 @@ void ui_status(const char *icon, const char *title, const char *text, bool spinn
 void ui_wifi_list(const wifi_scan_t *scan);
 void ui_text(text_purpose_t purpose, const char *title, const char *initial, bool password);
 void ui_pairing(const char *code, const char *server);
-void ui_menu(const char *fw, const char *update, int brightness);
+/* Seconds without touches before the screen goes dark, until the menu sets another time. */
+#define SCREEN_OFF_DEFAULT 90
+void ui_menu(const char *fw, const char *update, int brightness, int screen_off);
 /* The battery on the chat screen (a can with the percent inside, a bolt while on power) and in the menu. */
 void ui_battery(battery_t b);
 /* The emotions test page (settings): tapping one plays it and posts EV_UI_EMOTION with its name. */

@@ -43,6 +43,7 @@ static char pair_code[PROTO_CODE_LEN + 1];
 static bool online = false;
 static chat_state_t chat_state = CHAT_NONE;
 static int brightness;
+static int screen_off; /* seconds */
 static cJSON *asks[ASK_MAX];
 static int ask_count = 0;
 static bool ask_shown = false;
@@ -386,7 +387,7 @@ static void on_menu(menu_item_t item)
 	switch (item) {
 	case MENU_OPEN:
 		screen = S_MENU;
-		ui_menu(fw(), update.ver, brightness);
+		ui_menu(fw(), update.ver, brightness, screen_off);
 		break;
 	case MENU_BACK:
 	case MENU_CHAT:
@@ -523,6 +524,11 @@ static void handle(app_event_t *ev)
 		store_set_i32("bright", brightness);
 		ui_brightness(brightness);
 		break;
+	case EV_UI_SCREEN_OFF:
+		screen_off = ev->i;
+		store_set_i32("screenoff", screen_off);
+		ui_screen_off(screen_off);
+		break;
 	case EV_UI_CONFIRM:
 		on_confirm((confirm_t)ev->i);
 		break;
@@ -582,6 +588,8 @@ void app_main(void)
 	if (!proto_init()) ESP_LOGE(TAG, "libsodium init failed");
 	brightness = store_get_i32("bright", 80);
 	ui_init(brightness);
+	screen_off = store_get_i32("screenoff", SCREEN_OFF_DEFAULT);
+	ui_screen_off(screen_off);
 	char em[EYES_NAME + 1];
 	if (store_get_str("emote", em, sizeof(em))) ui_eyes_play(em);
 	store_get_str("server", server, sizeof(server));
