@@ -975,6 +975,26 @@ void eyes_leave(void)
 
 bool eyes_gone(void) { return away == GONE; }
 
+bool eyes_here(void) { return away == HERE; }
+
+void eyes_settle(void)
+{
+	lay_y.x = lay_ty;
+	lay_s.x = lay_ts;
+	lay_y.v = lay_s.v = 0;
+	if (cur >= 0) {
+		float start[P_COUNT];
+		sample(&list[cur].anims[0], 0, start);
+		for (int p = 0; p < P_COUNT; p++) {
+			sp[p].x = start[p];
+			sp[p].v = 0;
+		}
+		etime = 0;
+		anim = 0;
+	}
+	last_us = esp_timer_get_time();
+}
+
 void eyes_arrive(void)
 {
 	if (away == HERE || away == ARRIVING) return;
@@ -1006,9 +1026,8 @@ void eyes_init(void)
 	}
 	lay_y.x = lay_ty;
 	lay_s.x = lay_ts;
-	/* at power on it walks in too */
+	/* at power on it is away until the first frame is on the panel; then it walks in (eyes_arrive) */
 	away = GONE;
-	eyes_arrive();
 	int64_t now = esp_timer_get_time();
 	last_us = now;
 	next_blink = now + 1500000;

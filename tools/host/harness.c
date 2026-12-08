@@ -98,7 +98,8 @@ static void swipe(int y)
 int main(void)
 {
 	(void)fb;
-	ui_init(60);
+	ui_init(60, false);
+	ui_start();
 	step("init"); run(300);
 	ui_home(true); run(1500); shot("home"); step("home");
 	/* Every emotion of the module, on the home, as eyes_<name>.ppm (two moments of each). */

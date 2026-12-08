@@ -36,7 +36,12 @@ typedef enum {
 	CHAT_RUNNING,
 } chat_state_t;
 
-void ui_init(int brightness);
+/* Builds the UI with the panel dark; home_first: the pin is set up and starts on its eyes. */
+void ui_init(int brightness, bool home_first);
+/* Lights the panel on the first whole frame and lets the character walk in (after the emotion is chosen). */
+void ui_start(void);
+/* The panel is lit and the character has walked in. */
+bool ui_arrived(void);
 void ui_brightness(int pct);
 /* Seconds without touches before the character walks off and the screen goes dark (clamped to 15 s .. 1 h). */
 void ui_screen_off(int sec);

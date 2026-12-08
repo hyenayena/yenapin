@@ -43,6 +43,9 @@ lv_display_t *power_display_start(void)
 	ESP_ERROR_CHECK(esp_lv_adapter_init(&cfg.lv_adapter_cfg));
 	const bsp_display_config_t dc = {.max_transfer_sz = BSP_LCD_H_RES * BSP_LCD_V_RES * BSP_LCD_BITS_PER_PIXEL / 8};
 	ESP_ERROR_CHECK(bsp_display_new(&dc, &panel, &panel_io));
+	/* The panel's init turns it on at full brightness over whatever its memory holds (white after a reset): dark at
+	 * once, until the UI has drawn its first frame. */
+	bsp_display_brightness_set(0);
 	esp_lv_adapter_display_config_t disp_cfg = {
 		.panel = panel,
 		.panel_io = panel_io,

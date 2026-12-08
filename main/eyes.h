@@ -35,6 +35,10 @@ void eyes_leave(void);
 bool eyes_gone(void);
 /* It comes back from the depth, from the other side, opens its eyes and looks around; also cuts a leave short. */
 void eyes_arrive(void);
+/* True while it is simply there (not leaving, gone or on its way in). */
+bool eyes_here(void);
+/* Jumps to the layout and the current emotion's pose at once, no glide (before it is first shown). */
+void eyes_settle(void);
 
 /* Adds or replaces an emotion from its JSON (the pin module's format); false when it does not parse. */
 bool eyes_define(const cJSON *json);

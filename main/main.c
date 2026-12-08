@@ -633,24 +633,27 @@ void app_main(void)
 	battery_init();
 	battery_t bat;
 	bool empty = battery_read(&bat) && battery_empty(&bat);
-	ui_init(brightness);
+	store_get_str("server", server, sizeof(server));
+	store_net_t nets[1];
+	bool have_net = store_nets(nets, 1) > 0;
+	/* A set-up pin starts on its eyes: the panel lights on them and the character walks in; the button opens the rest. */
+	ui_init(brightness, have_net && server[0]);
 	battery_start();
 	if (empty) go_empty();
 	screen_off = store_get_i32("screenoff", SCREEN_OFF_DEFAULT);
 	ui_screen_off(screen_off);
 	char em[EYES_NAME + 1];
 	if (store_get_str("emote", em, sizeof(em))) ui_eyes_play(em);
-	store_get_str("server", server, sizeof(server));
+	ui_start();
+	/* Wi-Fi only once it is in: starting the radio and joining while it walks made its steps stutter. */
+	for (int i = 0; i < 60 && !ui_arrived(); i++) vTaskDelay(pdMS_TO_TICKS(50));
 	const esp_timer_create_args_t t = {.callback = retry_cb, .name = "link_retry"};
 	esp_timer_create(&t, &retry_timer);
 	link_init();
 	wifi_init();
 	ESP_LOGI(TAG, "yenapin %s (reset %d, wake causes 0x%lx)", fw(), esp_reset_reason(), (unsigned long)esp_sleep_get_wakeup_causes());
 
-	store_net_t nets[1];
-	/* A set-up pin starts on its eyes; the button opens the rest. */
-	if (store_nets(nets, 1) > 0 && server[0]) ui_home(true);
-	if (store_nets(nets, 1) > 0) {
+	if (have_net) {
 		screen = S_WIFI_JOIN;
 		ui_status(LV_SYMBOL_WIFI, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);
 		wifi_auto();

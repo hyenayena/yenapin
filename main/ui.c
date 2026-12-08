@@ -33,6 +33,7 @@ static battery_t bat;
 static int bright = 80;
 static bool dimmed = false; /* the screen is dark */
 static bool leaving = false; /* the character is on its way out; the screen goes dark when it is gone */
+static bool lit = false; /* the first frame is on the panel: until then it stays dark (no flash of what it held) */
 
 static lv_obj_t *chat_scr, *chat_list, *chat_live, *chat_act, *chat_title, *chat_dot, *chat_ring, *chat_stop;
 static lv_obj_t *ota_arc, *ota_label;
@@ -156,7 +157,7 @@ static lv_obj_t *round_list(lv_obj_t *parent)
 
 /* Brightness is a panel command on the display's SPI bus, which LVGL's task uses for every frame: call this only with
  * the display lock held (two tasks on the panel at once wait for each other forever). */
-static void apply_brightness(void) { bsp_display_brightness_set(dimmed ? 0 : bright); }
+static void apply_brightness(void) { bsp_display_brightness_set(dimmed || !lit ? 0 : bright); }
 
 /* ---------- the home: only the eyes ---------- */
 
@@ -1569,7 +1570,7 @@ static void hook_touch(void)
 
 /* ---------- init ---------- */
 
-void ui_init(int brightness)
+void ui_init(int brightness, bool home_first)
 {
 	power_display_start();
 	bright = brightness;
@@ -1596,12 +1597,37 @@ void ui_init(int brightness)
 	lv_obj_add_flag(home_obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
 	lv_obj_remove_flag(home_obj, LV_OBJ_FLAG_SCROLLABLE);
 	eyes_init();
+	set_home(home_first);
 	eyes_mark_font(f_big);
 	hook_touch();
 	lv_timer_create(idle_timer_cb, 500, NULL);
 	unlock();
 	ui_status(NULL, "Yena pin", "Starting", true, NULL, 0, NULL, 0);
-	lock();
+}
+
+/* Called by LVGL's task once a whole frame is drawn: the panel lights up on it and the character walks in. */
+static void first_frame_cb(lv_event_t *e)
+{
+	lv_display_remove_event_cb_with_user_data(lv_event_get_target(e), first_frame_cb, NULL);
+	lit = true;
 	apply_brightness();
+	eyes_arrive();
+}
+
+void ui_start(void)
+{
+	lock();
+	eyes_settle();
+	lv_display_t *d = lv_display_get_default();
+	lv_display_add_event_cb(d, first_frame_cb, LV_EVENT_REFR_READY, NULL);
+	lv_obj_invalidate(lv_screen_active());
 	unlock();
+}
+
+bool ui_arrived(void)
+{
+	lock();
+	bool r = lit && eyes_here();
+	unlock();
+	return r;
 }
