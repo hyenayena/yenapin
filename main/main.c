@@ -2,10 +2,13 @@
 #include <string.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/queue.h"
+#include "freertos/task.h"
 #include "esp_event.h"
 #include "esp_app_desc.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "esp_system.h"
+#include "esp_sleep.h"
 #include "cJSON.h"
 #include "lvgl.h"
 #include "app.h"
@@ -16,6 +19,7 @@
 #include "ota.h"
 #include "ui.h"
 #include "eyes.h"
+#include "power.h"
 
 static const char *TAG = "app";
 
@@ -55,6 +59,9 @@ static struct {
 	bool asked;
 } update;
 static esp_timer_handle_t retry_timer;
+static bool sleep_wanted = false; /* the screen went dark; the pin sleeps as soon as nothing keeps it up */
+
+#define EMPTY_SHOW_MS 2500
 
 char *app_strdup(const char *s)
 {
@@ -205,6 +212,35 @@ static void connect_server(void)
 	pair_code[0] = 0;
 	drop_all_asks();
 	link_start(server);
+}
+
+/* ---------- sleep ---------- */
+
+/* Idle: nothing is kept running. No Wi-Fi, no connection to yena, the panel and the touch asleep; only the top button
+ * (PWR) wakes the pin, which then starts again and joins Wi-Fi and yena in the background behind its eyes. */
+static void maybe_sleep(void)
+{
+	if (!ui_dark()) {
+		sleep_wanted = false; /* woken meanwhile */
+		return;
+	}
+	/* An update downloads or waits for yena to confirm it (a restart before that rolls it back); a pairing code is
+	 * being typed into yena: these keep the pin up, dark, until they end. */
+	if (screen == S_OTA || ota_running() || ota_pending() || screen == S_PAIRING) return;
+	ESP_LOGI(TAG, "idle: sleeping");
+	link_stop();
+	power_sleep();
+}
+
+/* The battery is at 0 % without USB power: the face and the empty battery for a moment, then sleep; every press of
+ * the button shows them again until the pin is plugged in. */
+static void go_empty(void)
+{
+	ESP_LOGW(TAG, "battery empty");
+	link_stop();
+	ui_empty();
+	vTaskDelay(pdMS_TO_TICKS(EMPTY_SHOW_MS));
+	power_sleep();
 }
 
 /* ---------- link messages ---------- */
@@ -567,10 +603,17 @@ static void handle(app_event_t *ev)
 		ui_ota(ev->i, ev->i >= 100 ? "Restarting" : "Downloading");
 		break;
 	case EV_BUTTON:
+		/* The top key (PWR); the lower one (BOOT) has no function yet. */
 		ui_button();
 		break;
-	case EV_BATTERY:
-		ui_battery(battery_unpack(ev->i));
+	case EV_BATTERY: {
+		battery_t b = battery_unpack(ev->i);
+		if (battery_empty(&b)) go_empty();
+		ui_battery(b);
+		break;
+	}
+	case EV_UI_DARK:
+		sleep_wanted = true;
 		break;
 	case EV_OTA_FAIL:
 		ui_toast(ev->data ? ev->data : "Update failed");
@@ -587,7 +630,12 @@ void app_main(void)
 	ESP_ERROR_CHECK(esp_event_loop_create_default());
 	if (!proto_init()) ESP_LOGE(TAG, "libsodium init failed");
 	brightness = store_get_i32("bright", 80);
+	battery_init();
+	battery_t bat;
+	bool empty = battery_read(&bat) && battery_empty(&bat);
 	ui_init(brightness);
+	battery_start();
+	if (empty) go_empty();
 	screen_off = store_get_i32("screenoff", SCREEN_OFF_DEFAULT);
 	ui_screen_off(screen_off);
 	char em[EYES_NAME + 1];
@@ -597,8 +645,7 @@ void app_main(void)
 	esp_timer_create(&t, &retry_timer);
 	link_init();
 	wifi_init();
-	battery_start();
-	ESP_LOGI(TAG, "yenapin %s", fw());
+	ESP_LOGI(TAG, "yenapin %s (reset %d, wake causes 0x%lx)", fw(), esp_reset_reason(), (unsigned long)esp_sleep_get_wakeup_causes());
 
 	store_net_t nets[1];
 	/* A set-up pin starts on its eyes; the button opens the rest. */
@@ -613,6 +660,8 @@ void app_main(void)
 
 	app_event_t ev;
 	for (;;) {
-		if (xQueueReceive(queue, &ev, portMAX_DELAY) == pdTRUE) handle(&ev);
+		if (xQueueReceive(queue, &ev, portMAX_DELAY) != pdTRUE) continue;
+		handle(&ev);
+		if (sleep_wanted) maybe_sleep();
 	}
 }

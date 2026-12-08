@@ -48,3 +48,5 @@ CONFIG_IDF_EXPERIMENTAL_FEATURES=y
 CONFIG_LV_ASSERT_HANDLER_INCLUDE="../../../../main/lv_assert_reboot.h"
 # TLS buffers in PSRAM: two TLS sessions (the link and an update download) do not fit in internal RAM next to the UI
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
+# Faster start after waking from deep sleep: no test of the 8 MB PSRAM on every start
+CONFIG_SPIRAM_MEMTEST=n

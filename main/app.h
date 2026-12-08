@@ -24,8 +24,9 @@ typedef enum {
 	EV_OTA_PROGRESS,     /* i: percent */
 	EV_OTA_FAIL,         /* data: reason */
 	EV_BATTERY,          /* i: battery_pack() */
-	EV_BUTTON,           /* i: 0 the power key, 1 BOOT */
+	EV_BUTTON,           /* the top key (PWR) */
 	EV_UI_EMOTION,       /* data: name picked on the emotions page */
+	EV_UI_DARK,          /* the screen has gone dark: time to sleep */
 } app_event_type_t;
 
 typedef struct {

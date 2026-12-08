@@ -305,8 +305,10 @@ void link_start(const char *server)
 		.task_stack = 8192,
 		.reconnect_timeout_ms = 3000,
 		.network_timeout_ms = 10000,
-		.ping_interval_sec = 15,
-		.pingpong_timeout_sec = 45,
+		/* Only while the screen is on (the pin sleeps without a connection): a ping a minute keeps NAT and yena's
+		 * side open without waking the radio for nothing. */
+		.ping_interval_sec = 60,
+		.pingpong_timeout_sec = 150,
 		.crt_bundle_attach = esp_crt_bundle_attach,
 		.user_agent = FW_NAME,
 	};

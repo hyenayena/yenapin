@@ -30,7 +30,7 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   tasks (one per core), only when they changed (a move by whole pixels shifts the image instead), and only the pixels
   that differ from the shown image are sent to the screen. Frames come on a fixed 30 per second schedule; big eyes on
   the home run at about 26–30 frames a second.
-- Home: a set-up pin shows only its eyes, big, until the button (the power key, or BOOT) is pressed; the button
+- Home: a set-up pin shows only its eyes, big, until the top key (PWR) is pressed; the button
   toggles back, and a minute without touches returns to the eyes (not while an ask, a confirmation, the keyboard or
   an update is open). Asks come up over the eyes. The first press or touch on a dark screen only wakes it.
 - Back: swipe from the left edge (the screen follows your finger); there are no Back buttons.
@@ -38,6 +38,15 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   out past the edge of the screen, bobbing with its steps, and the screen goes dark (AMOLED burn-in). A touch, the
   button or an ask wakes the screen and it walks back in from the other side, settles and looks back where it came
   from (also at power on); a touch while it is leaving calls it back.
+- Sleep: once the screen is dark the pin sleeps deeply: Wi-Fi and the connection to yena are off, the panel and the
+  touch are in their sleep modes, nothing is polled; only the top key (PWR) wakes it. It then starts again on its
+  eyes and joins Wi-Fi and yena in the background (the chat comes back with `sync`). A running or unconfirmed update
+  and a shown pairing code keep it up, dark, until they end. While awake the connection is pinged once a minute.
+- Keys: the top one (PWR, the AXP2101's power key, which the board also brings to GPIO3, high while pressed) wakes
+  the pin and toggles the home; a long press powers the board off in the PMIC. The lower one (BOOT, GPIO0) has no
+  function yet. GPIO3 is watched through its interrupt, not polled, and wakes the pin from deep sleep (ext0).
+- Empty battery: at 0 % without USB power the pin does not run on: it shows a small dim face and an empty battery for
+  a moment and sleeps; every press of the top key shows them again, until it is plugged in.
 
 ## First start
 1. Choose your Wi-Fi and type its password.
@@ -64,8 +73,9 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 - `main/link.c` the WebSocket to yena, pairing and the sealed session; `main/proto.c` the cryptography
 - `main/eyes.c` the eyes: emotions (`main/eyes/*.json` built in), springs, blinks, each eye's geometry; `main/eyes_draw.c` paints an eye
 - `main/ota.c` the update; `main/store.c` NVS
+- `main/power.c` starts the panel and the touch (keeping their handles) and puts the pin into deep sleep
 
-Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is polled every 15 s (`main/battery.c`): the chat screen
+Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is read every 15 s while awake (`main/battery.c`): the chat screen
 shows a battery with the percent inside, filled to the level, and a bolt while USB power is in; the menu adds a line.
 Without the PMIC or a battery the indicator stays hidden.
 

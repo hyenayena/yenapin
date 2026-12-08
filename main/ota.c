@@ -142,6 +142,12 @@ void ota_start(const char *url, size_t size, const char *sha256_hex)
 
 bool ota_running(void) { return busy; }
 
+bool ota_pending(void)
+{
+	esp_ota_img_states_t st;
+	return esp_ota_get_state_partition(esp_ota_get_running_partition(), &st) == ESP_OK && st == ESP_OTA_IMG_PENDING_VERIFY;
+}
+
 void ota_confirm(void)
 {
 	const esp_partition_t *running = esp_ota_get_running_partition();

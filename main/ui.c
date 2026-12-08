@@ -9,6 +9,7 @@
 #include "ui.h"
 #include "emoji.h"
 #include "eyes.h"
+#include "power.h"
 
 #define SCR 466
 #define CX (SCR / 2)
@@ -208,6 +209,8 @@ static void idle_timer_cb(lv_timer_t *t)
 		dimmed = true;
 		eyes_pause(true);
 		bsp_display_brightness_set(0);
+		/* The app puts the pin to sleep now, unless something must keep running. */
+		app_post(EV_UI_DARK, 0, NULL);
 	} else if (dimmed && idle < 1000) {
 		wake();
 	}
@@ -239,6 +242,64 @@ void ui_button(void)
 		lv_display_trigger_activity(NULL);
 		set_home(!home);
 	}
+	unlock();
+}
+
+bool ui_dark(void)
+{
+	lock();
+	bool d = dimmed;
+	unlock();
+	return d;
+}
+
+/* The battery is empty: a small dim face and an empty battery on black, nothing else, the panel nearly off. */
+void ui_empty(void)
+{
+	lock();
+	eyes_pause(true);
+	lv_obj_t *o = lv_obj_create(lv_layer_sys());
+	lv_obj_remove_style_all(o);
+	lv_obj_set_size(o, SCR, SCR);
+	lv_obj_set_style_bg_color(o, lv_color_black(), 0);
+	lv_obj_set_style_bg_opa(o, LV_OPA_COVER, 0);
+	lv_obj_add_flag(o, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE);
+	const lv_color_t dim = lv_color_hex(0x5A5A5A);
+	lv_obj_t *face = lv_obj_create(o);
+	lv_obj_remove_style_all(face);
+	lv_obj_set_size(face, 64, 64);
+	lv_obj_set_style_radius(face, LV_RADIUS_CIRCLE, 0);
+	lv_obj_set_style_border_width(face, 3, 0);
+	lv_obj_set_style_border_color(face, dim, 0);
+	lv_obj_remove_flag(face, LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_align(face, LV_ALIGN_CENTER, 0, -26);
+	for (int i = 0; i < 2; i++) {
+		lv_obj_t *e = lv_obj_create(face);
+		lv_obj_remove_style_all(e);
+		lv_obj_set_size(e, 7, 7);
+		lv_obj_set_style_radius(e, LV_RADIUS_CIRCLE, 0);
+		lv_obj_set_style_bg_color(e, dim, 0);
+		lv_obj_set_style_bg_opa(e, LV_OPA_COVER, 0);
+		lv_obj_align(e, LV_ALIGN_CENTER, i ? 10 : -10, -7);
+	}
+	lv_obj_t *smile = lv_arc_create(face);
+	lv_obj_remove_style_all(smile);
+	lv_obj_set_size(smile, 30, 30);
+	lv_arc_set_bg_angles(smile, 30, 150);
+	lv_obj_set_style_arc_width(smile, 3, LV_PART_MAIN);
+	lv_obj_set_style_arc_color(smile, dim, LV_PART_MAIN);
+	lv_obj_set_style_arc_rounded(smile, true, LV_PART_MAIN);
+	lv_obj_remove_flag(smile, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_align(smile, LV_ALIGN_CENTER, 0, -4);
+	lv_obj_t *bat_l = lv_label_create(o);
+	lv_label_set_text(bat_l, LV_SYMBOL_BATTERY_EMPTY);
+	lv_obj_set_style_text_font(bat_l, &lv_font_montserrat_28, 0);
+	lv_obj_set_style_text_color(bat_l, lv_color_hex(0x6A2427), 0);
+	lv_obj_align(bat_l, LV_ALIGN_CENTER, 0, 40);
+	dimmed = false;
+	leaving = false;
+	bsp_display_brightness_set(20);
 	unlock();
 }
 
@@ -1510,7 +1571,7 @@ static void hook_touch(void)
 
 void ui_init(int brightness)
 {
-	bsp_display_start();
+	power_display_start();
 	bright = brightness;
 	lock();
 	static const lv_style_prop_t props[] = {LV_STYLE_TRANSFORM_WIDTH, LV_STYLE_TRANSFORM_HEIGHT, LV_STYLE_BG_COLOR, 0};

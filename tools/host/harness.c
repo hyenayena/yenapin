@@ -43,7 +43,7 @@ static void touch(lv_indev_t *i, lv_indev_data_t *d)
 		d->state = LV_INDEV_STATE_PRESSED;
 	} else d->state = LV_INDEV_STATE_RELEASED;
 }
-lv_display_t *bsp_display_start(void)
+lv_display_t *power_display_start(void)
 {
 	lv_init();
 	lv_tick_set_cb(tick_cb);
@@ -179,6 +179,7 @@ int main(void)
 	printf("home after idle: %d\n", ui_home_active());
 	tx = 200; ty = 300; run(100); tx = -1; run(500);
 	step("wake");
+	ui_empty(); run(300); shot("empty"); step("battery empty");
 	printf("events:"); for (int i = 0; i < nev; i++) printf(" %d/%d", evs[i].t, evs[i].i); printf("\n");
 	printf("OK\n");
 	return 0;
