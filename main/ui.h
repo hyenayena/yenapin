@@ -16,7 +16,6 @@ typedef enum {
 	MENU_WIFI,
 	MENU_SERVER,
 	MENU_NEW_CHAT,
-	MENU_UPDATE,
 	MENU_FORGET,
 	MENU_RETRY,
 	MENU_OPEN,
@@ -77,7 +76,7 @@ void ui_pairing(const char *code, const char *server);
 void ui_fps(int fps);
 /* Debug mode: a frame counter at the top, green like an old terminal; set in the menu. */
 void ui_debug(bool on);
-void ui_menu(const char *fw, const char *update, int brightness, int screen_off, int fps);
+void ui_menu(const char *fw, int brightness, int screen_off, int fps);
 /* The battery on the chat screen (a can with the percent inside, a bolt while on power) and in the menu. */
 void ui_battery(battery_t b);
 /* What the battery lasts, on the home's battery page. */

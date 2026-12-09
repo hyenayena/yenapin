@@ -1043,7 +1043,7 @@ static void fps_row(lv_obj_t *list, int fps)
 	}
 }
 
-void ui_menu(const char *fw, const char *update, int brightness, int screen_off, int fps)
+void ui_menu(const char *fw, int brightness, int screen_off, int fps)
 {
 	char buf[64];
 	lock();
@@ -1066,12 +1066,6 @@ void ui_menu(const char *fw, const char *update, int brightness, int screen_off,
 	fps_row(list, fps);
 	lv_obj_t *db = button(list, debug ? "Debug mode: on" : "Debug mode: off", 300, 60, debug ? 0x0B2A14 : C_FAINT, debug ? C_TERM : C_TEXT);
 	lv_obj_add_event_cb(db, debug_cb, LV_EVENT_CLICKED, NULL);
-	if (update && update[0]) {
-		snprintf(buf, sizeof(buf), LV_SYMBOL_DOWNLOAD "  Update to %s", update);
-		menu_button(list, buf, MENU_UPDATE, 300, C_USER, C_ACCENT);
-	} else {
-		menu_button(list, LV_SYMBOL_REFRESH "  Check for update", MENU_UPDATE, 300, C_FAINT, C_TEXT);
-	}
 	menu_button(list, LV_SYMBOL_TRASH "  Forget pairing", MENU_FORGET, 300, C_FAINT, C_BAD);
 	if (bat.known) {
 		snprintf(buf, sizeof(buf), "Battery %d%%%s", bat.percent, bat.charging ? ", charging" : bat.power ? ", on power" : "");

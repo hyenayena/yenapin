@@ -57,7 +57,6 @@ static struct {
 	char url[160];
 	char sha[65];
 	size_t size;
-	bool asked;
 	bool box;      /* asked by the pizza box: its answer goes to ui_update_box */
 	bool box_wait; /* the box asked while yena was not connected (just woken, reconnecting): asked once it is */
 } update;
@@ -306,20 +305,15 @@ static void on_message(cJSON *j)
 		const cJSON *size = cJSON_GetObjectItemCaseSensitive(j, "size");
 		if (!ver[0] || strcmp(ver, fw()) == 0 || !cJSON_IsNumber(size) || !fw_path_ok(jstr(j, "url"))) {
 			update.ver[0] = 0;
-			if (update.asked) ESP_LOGI(TAG, "The firmware is up to date");
 			if (update.box) ui_update_box(UPDATE_NONE, NULL);
 		} else {
 			strlcpy(update.ver, ver, sizeof(update.ver));
 			strlcpy(update.url, jstr(j, "url"), sizeof(update.url));
 			strlcpy(update.sha, jstr(j, "sha"), sizeof(update.sha));
 			update.size = (size_t)size->valuedouble;
-			char q[80];
-			snprintf(q, sizeof(q), "Update to %s?", update.ver);
 			if (update.box) ui_update_box(UPDATE_FOUND, update.ver);
-			else if (update.asked) ui_confirm(CONFIRM_UPDATE, q, "Update");
 			else ESP_LOGI(TAG, "A firmware update is available");
 		}
-		update.asked = false;
 		update.box = false;
 		update.box_wait = false;
 	}
@@ -447,7 +441,7 @@ static void on_menu(menu_item_t item)
 	switch (item) {
 	case MENU_OPEN:
 		screen = S_MENU;
-		ui_menu(fw(), update.ver, brightness, screen_off, fps);
+		ui_menu(fw(), brightness, screen_off, fps);
 		break;
 	case MENU_BACK:
 	case MENU_CHAT:
@@ -466,19 +460,6 @@ static void on_menu(menu_item_t item)
 		break;
 	case MENU_NEW_CHAT:
 		ui_confirm(CONFIRM_NEW_CHAT, "Start a new chat?", "New chat");
-		break;
-	case MENU_UPDATE:
-		if (update.ver[0]) {
-			char q[80];
-			snprintf(q, sizeof(q), "Update to %s?", update.ver);
-			ui_confirm(CONFIRM_UPDATE, q, "Update");
-		} else if (online) {
-			update.asked = true;
-			send_simple("update?");
-			ESP_LOGI(TAG, "Checking for updates");
-		} else {
-			ESP_LOGI(TAG, "Not connected to Yena");
-		}
 		break;
 	case MENU_FORGET:
 		ui_confirm(CONFIRM_FORGET, "Forget the pairing with Yena?", "Forget");
