@@ -1,7 +1,7 @@
 idf_component_register(
-	SRCS main.c store.c wifi.c proto.c link.c ota.c ui.c emoji.c battery.c power.c eyes.c eyes_draw.c prop.c cores.c
+	SRCS main.c store.c wifi.c proto.c link.c ota.c ui.c emoji.c battery.c power.c eyes.c eyes_draw.c prop.c cores.c plog.c
 	INCLUDE_DIRS .
-	REQUIRES esp_driver_i2c esp_driver_gpio esp_lcd nvs_flash esp_wifi esp_netif esp_event esp_timer esp_http_client esp_https_ota app_update esp_app_format mbedtls
+	REQUIRES esp_driver_i2c esp_driver_gpio esp_lcd nvs_flash esp_wifi esp_netif esp_event esp_timer esp_http_client esp_https_ota app_update esp_app_format mbedtls esp_partition spi_flash
 	EMBED_FILES fonts/Inter-Regular.ttf fonts/Inter-SemiBold.ttf emoji/emoji.bin eyes/calm.json eyes/angry.json eyes/sad.json eyes/sleepy.json)
 
 # Tasks made without a core go to the system's core (cores.c).

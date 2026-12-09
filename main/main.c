@@ -20,6 +20,7 @@
 #include "ui.h"
 #include "eyes.h"
 #include "power.h"
+#include "plog.h"
 
 static const char *TAG = "app";
 
@@ -112,6 +113,17 @@ static const char *jstr(const cJSON *j, const char *key)
 {
 	const cJSON *v = cJSON_GetObjectItemCaseSensitive(j, key);
 	return cJSON_IsString(v) ? v->valuestring : "";
+}
+
+/* The last part of the transfer under way: lines logged while it runs wait for the next one. */
+static uint32_t logs_upto;
+
+static void send_log_part(void)
+{
+	cJSON *p = plog_part(logs_upto);
+	if (!p) return;
+	if (!link_send(p)) ESP_LOGW(TAG, "logs: not sent");
+	cJSON_Delete(p);
 }
 
 /* The download is appended to the server address: only yena's own path, so it cannot point at another host ("@evil"). */
@@ -262,7 +274,18 @@ static void go_empty(void)
 static void on_message(cJSON *j)
 {
 	const char *t = jstr(j, "t");
-	if (strcmp(t, "chat") == 0) {
+	if (strcmp(t, "ready") == 0) {
+		if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "logs"))) {
+			logs_upto = plog_cut();
+			send_log_part();
+		}
+	} else if (strcmp(t, "logs-ok") == 0) {
+		const cJSON *id = cJSON_GetObjectItemCaseSensitive(j, "id");
+		if (cJSON_IsNumber(id) && id->valuedouble > 0) {
+			plog_ack((uint32_t)id->valuedouble);
+			send_log_part();
+		}
+	} else if (strcmp(t, "chat") == 0) {
 		const char *st = jstr(j, "state");
 		chat_state = strcmp(st, "running") == 0 ? CHAT_RUNNING : strcmp(st, "idle") == 0 ? CHAT_IDLE : CHAT_NONE;
 		const cJSON *title = cJSON_GetObjectItemCaseSensitive(j, "title");
@@ -663,6 +686,7 @@ void app_main(void)
 	vTaskPrioritySet(NULL, 6);
 	queue = xQueueCreate(QUEUE_LEN, sizeof(app_event_t));
 	store_init();
+	plog_init();
 	ESP_ERROR_CHECK(esp_event_loop_create_default());
 	if (!proto_init()) ESP_LOGE(TAG, "libsodium init failed");
 	brightness = store_get_i32("bright", 80);

@@ -12,6 +12,7 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   the end only while you are there (scroll back and it leaves you reading) and moves without an animation, so the
   screen is drawn again only where the text changed; the TrueType fonts skip kerning, which made every frame dearer.
 - Asks: a tool permission is a card with Allow and Deny; a question shows its options as buttons (multi-select with Done), Other for your own answer, Dismiss.
+- Logs: every ESP_LOG line is kept in a 1 MiB ring in flash (it outlives sleep, resets and power loss) until yena has taken it; the pin tells yena how many lines wait when it connects and asks for a transfer when the ring is three quarters full (PROTOCOL.md, Logs).
 - Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena.
 - Eyes: two eyes live above every screen (small over the keyboard and asks, big during an update). Emotions come from
   yena (edited on its `/pin/eyes` page, up to 64) and four are built in; Settings → Emotions plays one and keeps it.
@@ -73,6 +74,7 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 - `main/link.c` the WebSocket to yena, pairing and the sealed session; `main/proto.c` the cryptography
 - `main/eyes.c` the eyes: emotions (`main/eyes/*.json` built in), springs, blinks, each eye's geometry; `main/eyes_draw.c` paints an eye
 - `main/ota.c` the update; `main/store.c` NVS
+- `main/plog.c` the log: catches ESP_LOG output, keeps it in RTC memory, then in a flash ring registered at start past `ota_1` (not in `partitions.csv`: OTA never rewrites the partition table), and hands out the parts for a transfer
 - `main/power.c` starts the panel and the touch (keeping their handles) and puts the pin into deep sleep
 
 Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is read every 15 s while awake (`main/battery.c`): the chat screen
@@ -84,6 +86,9 @@ LVGL on the computer under AddressSanitizer through boot, screen changes in quic
 keyboard, swipes, asks and an update; run it before a release. With `EMOTIONS=<folder>` it also plays every emotion there
 and shoots it three times (`build/host/eyes_<name>_<k>.ppm`; the waits in ms from `EYES_SHOTS`, default `1100,730,730`). A failed LVGL check on the pin restarts it
 (`main/lv_assert_reboot.h`), so a bad update rolls back by itself instead of freezing.
+
+Log test: `tools/host/plog/run.sh` (needs gcc or clang) runs `main/plog.c` against a flash in memory under AddressSanitizer:
+restarts, a crash, power loss, a full ring that wraps, a full memory buffer, a part cut short.
 
 Fonts: Inter (SIL Open Font License, `main/fonts/OFL.txt`).
 Emoji: Noto Emoji images (Apache License 2.0, `main/emoji/LICENSE` and `NOTICE`), 1437 single code points at 22 px in

@@ -12,6 +12,7 @@
 #include "store.h"
 #include "proto.h"
 #include "link.h"
+#include "plog.h"
 
 static const char *TAG = "link";
 
@@ -177,6 +178,8 @@ static void on_text(const char *s, size_t len)
 			cJSON *a = cJSON_CreateObject();
 			cJSON_AddStringToObject(a, "t", "auth");
 			cJSON_AddStringToObject(a, "fw", fw_version());
+			cJSON_AddNumberToObject(a, "logs", plog_count());
+			if (plog_full()) cJSON_AddTrueToObject(a, "push");
 			hs = HS_AUTH;
 			seal_send(a);
 			cJSON_Delete(a);

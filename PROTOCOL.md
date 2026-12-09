@@ -24,7 +24,7 @@ A wait ends after 10 minutes (`error` `expired`); the pin then shows a new code.
 2. yena → `{"t":"hello","e":"<ephemeral>","n":"<16 random bytes>"}`, or `{"t":"error","code":"unknown-device"}` when it does not know the id (the pin erases its key and pairs again)
 3. Both: `okm = HKDF(salt = dk, ikm = X25519, info = "yenapin-session-v1" ‖ len(dev) as one byte ‖ dev ‖ e_pin ‖ e_yena ‖ n_pin ‖ n_yena, 64)`; the pin sends with `okm[0..32]`, yena with `okm[32..64]`.
 4. Every later frame is binary: `ChaCha20-Poly1305(key, nonce = 4 zero bytes ‖ counter as 8 bytes little endian, no associated data)` over UTF-8 JSON; each direction counts from 0. A frame that does not open ends the connection.
-5. The pin's first frame is `{"t":"auth","fw":"x.y.z"}`; yena answers `{"t":"ready","name":"<pin name>"}`.
+5. The pin's first frame is `{"t":"auth","fw":"x.y.z","logs":<lines>,"push":true}`; yena answers `{"t":"ready","name":"<pin name>","logs":true}`. `logs` and `push` are about the pin's log (see Logs); `push` and the `logs` of `ready` are left out when false.
 
 Fresh ephemeral keys on both sides give forward secrecy; the counters stop replays and reordering. At most 64 KiB per message.
 
@@ -53,6 +53,17 @@ yena → pin:
 - `{"t":"emotions","names":["calm",…]}`: the emotions yena has; the pin drops other ones it got earlier (the built-in ones stay)
 - `{"t":"emote","name":"…"}`: play this emotion now (Play on pin in the editor)
 - `{"t":"update","ver":"x.y.z","size":<bytes>,"sha":"<sha256 hex>","url":"/pin/fw/<token>"}`, or `{"t":"update","ver":""}` when there is nothing newer
+
+## Logs
+
+The pin keeps every ESP_LOG line in a 1 MiB ring of flash parts (up to 3056 bytes of text each), so the lines outlive sleep, resets and power loss; the last lines before a crash wait in RTC memory and reach flash on the next start. A part leaves the ring only when yena has stored it, or when the ring overwrites it.
+
+1. In `auth`, `logs` is the number of lines yena has not taken yet. `push` is the pin asking for a transfer: at least three quarters of the ring hold parts yena has not taken.
+2. yena asks with `"logs":true` in `ready` when there is at least one line and: there are more than yena's limit, the pin asked (`push`), or the user made the next transfers mandatory (`pin logs force`).
+3. The pin sends the parts it holds at that moment, oldest first, one at a time: `{"t":"logs","id":<part number>,"boot":<start number>,"n":<lines>,"x":"<text, lines ending in \n>","left":<lines in the parts after this one>}`. Lines logged during the transfer wait for the next one.
+4. yena stores the part and answers `{"t":"logs-ok","id":<part number>}`; the pin then counts every part up to `id` as taken and sends the next one. A transfer cut by a lost connection goes on from the first part not taken at the next one yena asks for.
+
+Part numbers grow by one for each part and never repeat on a pin; `boot` grows by one at every start (a wake from sleep is a start), and each line begins with ESP_LOG's level letter and its milliseconds since that start.
 
 ## Firmware updates
 

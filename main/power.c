@@ -15,6 +15,7 @@
 #include "bsp/display.h"
 #include "bsp/touch.h"
 #include "power.h"
+#include "plog.h"
 #include "battery.h"
 #include "app.h"
 
@@ -196,5 +197,6 @@ void power_sleep(void)
 	rtc_gpio_pulldown_en(WAKE_GPIO);
 	rtc_gpio_pullup_dis(WAKE_GPIO);
 	esp_sleep_enable_ext0_wakeup(WAKE_GPIO, 1);
+	plog_flush();
 	esp_deep_sleep_start();
 }
