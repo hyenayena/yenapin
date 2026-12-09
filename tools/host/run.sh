@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the pin's UI (ui.c, eyes.c, emoji.c with the real LVGL) on this computer under AddressSanitizer: boot screens in
+# Runs the pin's UI (ui.c, eyes.c, prop.c, emoji.c with the real LVGL) on this computer under AddressSanitizer: boot screens in
 # quick succession, the chat, settings, emotions, keyboard, swipes, asks, an update, idling. Any LVGL check that fails
 # or any use of freed memory stops it with a trace. Needs clang and a firmware build (`idf.py build`) for the config
 # and the managed components. Frames are written as PPM images to the output folder.
@@ -7,7 +7,7 @@ set -euo pipefail
 T=$(cd "$(dirname "$0")" && pwd); R=$(cd "$T/../.." && pwd); L=$R/managed_components/lvgl__lvgl
 O=${1:-$R/build/host}; mkdir -p "$O/obj" "$O/inc"
 [ -f "$R/build/config/sdkconfig.h" ] || { echo "Build the firmware first (idf.py build)"; exit 1; }
-grep -vE "CONFIG_LV_OS_FREERTOS|CONFIG_LV_USE_FREERTOS|CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT|CONFIG_LV_DEF_REFR|CONFIG_LV_ASSERT_HANDLER" "$R/build/config/sdkconfig.h" > "$O/inc/host_sdkconfig.h"
+grep -vE "CONFIG_LV_OS_FREERTOS|CONFIG_LV_OS_NONE|CONFIG_LV_USE_FREERTOS|CONFIG_LV_DRAW_SW_DRAW_UNIT_CNT|CONFIG_LV_DEF_REFR|CONFIG_LV_ASSERT_HANDLER" "$R/build/config/sdkconfig.h" > "$O/inc/host_sdkconfig.h"
 cat >> "$O/inc/host_sdkconfig.h" <<'X'
 #define CONFIG_LV_OS_PTHREAD 1
 #define CONFIG_LV_USE_ASSERT_OBJ 1
@@ -31,7 +31,7 @@ if [ ! -f "$O/obj/.lvgl" ]; then
 	clang $SAN -w $INC -c "$R/managed_components/espressif__cjson/cJSON/cJSON.c" -o "$O/obj/cjson.o"
 	touch "$O/obj/.lvgl"
 fi
-for f in ui eyes eyes_draw emoji; do clang $SAN -Wall -Wno-unused-function -Wno-unused-variable $INC -c "$M/$f.c" -o "$O/obj/m_$f.o"; done
+for f in ui eyes eyes_draw emoji prop; do clang $SAN -Wall -Wno-unused-function -Wno-unused-variable $INC -c "$M/$f.c" -o "$O/obj/m_$f.o"; done
 clang $SAN -w $INC -c "$T/harness.c" -o "$O/obj/harness.o"
 clang -c "$O/blobs.s" -o "$O/obj/blobs.o"
 clang $SAN "$O"/obj/*.o -o "$O/harness" -lm

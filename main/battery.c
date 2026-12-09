@@ -2,7 +2,11 @@
 #include "freertos/task.h"
 #include "driver/gpio.h"
 #include "driver/i2c_master.h"
+#include <sys/time.h>
+#include "esp_attr.h"
 #include "esp_log.h"
+#include "freertos/semphr.h"
+#include "store.h"
 #include "bsp/esp32_s3_touch_amoled_1_75c.h"
 #include "app.h"
 #include "battery.h"
@@ -17,6 +21,8 @@
 #define REG_ADC_CTRL 0x30   /* bit0 battery voltage measurement */
 #define REG_BAT_DET 0x68    /* bit0 battery detection */
 #define REG_PERCENT 0xA4
+#define REG_VBAT_H 0x34 /* battery voltage, 14 bits in mV */
+#define REG_VBAT_L 0x35
 #define REG_INTEN2 0x41  /* IRQ enables, second byte: bits 3:0 the power key (short, long, falling, rising) */
 #define REG_INTSTS2 0x49 /* IRQ status, second byte (write 1 to clear) */
 #define PKEY_IRQS 0x0F
@@ -44,6 +50,14 @@ static bool set_bits(uint8_t reg, uint8_t bits)
 	return i2c_master_transmit(dev, w, 2, 100) == ESP_OK;
 }
 
+/* The battery's voltage in mV (0 when unread): only logged, next to the gauge's percent, to check the gauge. */
+static int read_mv(void)
+{
+	uint8_t h, l;
+	if (!rd(REG_VBAT_H, &h) || !rd(REG_VBAT_L, &l)) return 0;
+	return ((h & 0x3F) << 8) | l;
+}
+
 static battery_t read_state(void)
 {
 	battery_t b = {0};
@@ -54,17 +68,105 @@ static battery_t read_state(void)
 	b.known = true;
 	b.percent = pct > 100 ? 100 : pct;
 	b.charging = ((s2 >> 5) & 0x03) == 0x01;
+	b.mv = read_mv();
 	return b;
+}
+
+
+/* ---------- what the battery lasts ----------
+ * The gauge gives whole percents, and a pin is awake for a minute or two at a time: the percents lost and the time
+ * passed are summed per state (awake, asleep) over many stretches, and a rate is taken once a sum reaches DRAIN_MIN
+ * percents. A stretch with USB power at either end, or one that gained, counts for nothing. The time is the RTC's
+ * (it runs on in deep sleep); the stretch and the sums live in RTC memory, the rates in NVS. */
+#define DRAIN_MIN 3
+#define RATE_KEY_ACTIVE "bat_ra" /* thousandths of a percent an hour */
+#define RATE_KEY_SLEEP "bat_rs"
+
+typedef struct {
+	uint32_t magic;
+	bool asleep;     /* the stretch running is a sleep */
+	int pct;         /* where it started */
+	bool power;
+	int64_t t;       /* s */
+	int drop[2];     /* the sums: percents lost, seconds, awake [0] and asleep [1] */
+	int64_t secs[2];
+} drain_t;
+#define DRAIN_MAGIC 0x42415431
+RTC_DATA_ATTR static drain_t drain;
+static SemaphoreHandle_t drain_lock;
+/* Until it has measured: the pin's 500 mAh cell at what such a board draws, about 140 mA awake (the AMOLED, the CPU,
+ * Wi-Fi) and about 1 mA in deep sleep (the PMIC, the touch and the panel asleep): the first measures are averaged
+ * with these, the next ones with those. */
+#define BAT_MAH 500
+#define ACTIVE_MA 140
+#define SLEEP_UA 1000
+#define RATE_GUESS_ACTIVE (ACTIVE_MA * 100 * 1000 / BAT_MAH)
+#define RATE_GUESS_SLEEP (SLEEP_UA * 100 / BAT_MAH)
+static int32_t rate[2] = {RATE_GUESS_ACTIVE, RATE_GUESS_SLEEP}; /* thousandths of a percent an hour */
+
+static int64_t now_s(void)
+{
+	struct timeval tv;
+	gettimeofday(&tv, NULL);
+	return tv.tv_sec;
+}
+
+/* Ends the stretch running at b (counted in its state's sums) and starts the next, asleep or not. */
+static void stretch(const battery_t *b, bool asleep_next)
+{
+	if (!b->known) return;
+	if (drain_lock) xSemaphoreTake(drain_lock, portMAX_DELAY);
+	int64_t t = now_s();
+	if (drain.magic == DRAIN_MAGIC && !drain.power && !b->power && b->percent <= drain.pct && t > drain.t) {
+		int s = drain.asleep;
+		drain.drop[s] += drain.pct - b->percent;
+		drain.secs[s] += t - drain.t;
+		if (drain.drop[s] >= DRAIN_MIN) {
+			int32_t r = (int32_t)((int64_t)drain.drop[s] * 3600 * 1000 / drain.secs[s]);
+			/* half the old, half the new: it follows a change of use without one stretch's luck */
+			if (rate[s] > 0) r = (rate[s] + r) / 2;
+			rate[s] = r;
+			store_set_i32(s ? RATE_KEY_SLEEP : RATE_KEY_ACTIVE, r);
+			ESP_LOGI(TAG, "%s: %d %% in %d min, now %.2f %%/h", s ? "asleep" : "awake", drain.drop[s],
+				(int)(drain.secs[s] / 60), r / 1000.0);
+			drain.drop[s] = 0;
+			drain.secs[s] = 0;
+		}
+	}
+	if (drain.magic != DRAIN_MAGIC) drain = (drain_t){.magic = DRAIN_MAGIC};
+	drain.asleep = asleep_next;
+	drain.pct = b->percent;
+	drain.power = b->power;
+	drain.t = t;
+	if (drain_lock) xSemaphoreGive(drain_lock);
+}
+
+void battery_sleeping(void)
+{
+	if (!dev) return;
+	battery_t b = read_state();
+	stretch(&b, true);
+}
+
+battery_est_t battery_estimate(int percent)
+{
+	battery_est_t e = {-1, -1};
+	if (rate[0] > 0) e.active_min = (int)((int64_t)percent * 60 * 1000 / rate[0]);
+	if (rate[1] > 0) e.sleep_min = (int)((int64_t)percent * 60 * 1000 / rate[1]);
+	return e;
 }
 
 int battery_pack(const battery_t *b)
 {
-	return (b->percent & 0x7F) | (b->known ? 0x100 : 0) | (b->power ? 0x200 : 0) | (b->charging ? 0x400 : 0);
+	/* the voltage by 10 mV, so a reading that only wobbles is not a change */
+	return (b->percent & 0x7F) | (b->known ? 0x100 : 0) | (b->power ? 0x200 : 0) | (b->charging ? 0x400 : 0) |
+		((b->mv / 10 > 1023 ? 1023 : b->mv < 0 ? 0 : b->mv / 10) << 11);
 }
 
 battery_t battery_unpack(int i)
 {
-	return (battery_t){.known = i & 0x100, .percent = i & 0x7F, .power = i & 0x200, .charging = i & 0x400};
+	return (battery_t){.known = i & 0x100, .percent = i & 0x7F, .power = i & 0x200, .charging = i & 0x400,
+		.mv = ((i >> 11) & 0x3FF) * 10};
 }
 
 static void clear_bits(uint8_t reg, uint8_t bits)
@@ -108,6 +210,10 @@ static void poll_task(void *arg)
 			int packed = battery_pack(&b);
 			if (packed != last) {
 				last = packed;
+				ESP_LOGI(TAG, "%d mV, gauge %d %%%s%s", b.mv, b.percent, b.power ? ", USB power" : "",
+					b.charging ? ", charging" : "");
+				/* every change ends a stretch awake (a gained percent or USB power drops it from the sums) */
+				stretch(&b, false);
 				app_post(EV_BATTERY, packed, NULL);
 			}
 		}
@@ -157,6 +263,14 @@ void battery_init(void)
 
 void battery_start(void)
 {
+	drain_lock = xSemaphoreCreateMutex();
+	rate[0] = store_get_i32(RATE_KEY_ACTIVE, RATE_GUESS_ACTIVE);
+	rate[1] = store_get_i32(RATE_KEY_SLEEP, RATE_GUESS_SLEEP);
+	/* awake again: the sleep's stretch ends here */
+	if (dev) {
+		battery_t b = read_state();
+		stretch(&b, false);
+	}
 	gpio_config_t io = {
 		.pin_bit_mask = 1ULL << KEY_GPIO,
 		.mode = GPIO_MODE_INPUT,

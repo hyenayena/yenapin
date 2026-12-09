@@ -100,8 +100,77 @@ int main(void)
 	(void)fb;
 	ui_init(60, false);
 	ui_start();
+	ui_battery((battery_t){.known = true, .percent = 72}); ui_battery_est((battery_est_t){320, 4000});
 	step("init"); run(300);
 	ui_home(true); run(1500); shot("home"); step("home");
+	/* The home's Wi-Fi page: a swipe left, the states of the logo, a tap opens the networks, a swipe right back. */
+	ui_wifi_state(WIFI_UI_JOINING, NULL);
+	tx = 233; ty = 380; run(40);
+	for (int y = 380; y >= 160; y -= 20) { ty = y; run(20); }
+	shot("home_swiping");
+	tx = -1; run(600); shot("home_wifi_joining"); step("home wifi page");
+	ui_wifi_state(WIFI_UI_UP, "Home network"); run(300); shot("home_wifi_up");
+	for (int k = 1; k <= 5; k++) { char nm[32]; run(700); snprintf(nm, sizeof nm, "home_wifi_up%d", k); shot(nm); }
+	ui_wifi_state(WIFI_UI_OFF, NULL); run(300); shot("home_wifi_off");
+	/* the battery page under Wi-Fi, then the settings: the gear, several moments of its turn */
+	tx = 233; ty = 380; run(40);
+	for (int y = 380; y >= 160; y -= 20) { ty = y; run(20); }
+	tx = -1; run(600);
+	for (int k = 1; k <= 3; k++) { char nm[32]; run(700); snprintf(nm, sizeof nm, "home_bat%d", k); shot(nm); }
+	ui_battery((battery_t){.known = true, .percent = 12}); run(700); shot("home_bat_low");
+	ui_battery((battery_t){.known = true, .percent = 55, .power = true, .charging = true}); run(700); shot("home_bat_charging");
+	ui_battery((battery_t){.known = true, .percent = 72, .mv = 3954}); ui_battery_est((battery_est_t){-1, -1}); ui_debug(true); run(700); shot("home_bat_learning"); ui_debug(false);
+	tx = 233; ty = 380; run(40);
+	for (int y = 380; y >= 160; y -= 20) { ty = y; run(20); }
+	tx = -1; run(600);
+	for (int k = 1; k <= 6; k++) { char nm[32]; run(650); snprintf(nm, sizeof nm, "home_gear%d", k); shot(nm); }
+	tx = 233; ty = 100; run(40);
+	for (int y = 100; y <= 400; y += 25) { ty = y; run(20); }
+	tx = -1; run(600); step("back on the battery");
+	tx = 233; ty = 100; run(40);
+	for (int y = 100; y <= 400; y += 25) { ty = y; run(20); }
+	tx = -1; run(600); step("back on wifi");
+	tx = 233; ty = 100; run(40);
+	for (int y = 100; y <= 400; y += 25) { ty = y; run(20); }
+	tx = -1; run(600); shot("home_back"); step("home eyes again");
+	tx = 233; ty = 380; run(40);
+	for (int y = 380; y >= 160; y -= 20) { ty = y; run(20); }
+	tx = -1; run(600);
+	int before = nev;
+	tx = 233; ty = 170; run(40); tx = -1; run(60); shot("dive_dark");
+	run(200);
+	printf("wifi tap: %s, home %d\n", nev > before && evs[nev - 1].t == EV_UI_MENU && evs[nev - 1].i == MENU_WIFI ? "opens networks" : "NOTHING", ui_home_active());
+	/* the app answers with the screen: it comes out of the dark, then the eyes come down from the top */
+	ui_menu("0.2.0", NULL, 60, 90, 30); run(90); shot("dive_menu1"); run(150); shot("dive_menu2"); run(180); shot("dive_menu3");
+	run(700); shot("dive_menu4");
+	ui_home(true); run(300); step("home again");
+	/* a short quick flick (60 px in two samples) turns the page too */
+	tx = 233; ty = 300; run(30); ty = 270; run(16); ty = 240; run(16); tx = -1; run(700); shot("flick_short");
+	ui_home(true); run(300);
+	/* the update page, the fifth: the pizza box shut, rattling, open with a pizza; then open and empty */
+	for (int pass = 0; pass < 2; pass++) {
+		for (int pg = 0; pg < 4; pg++) {
+			tx = 233; ty = 380; run(40);
+			for (int y = 380; y >= 160; y -= 20) { ty = y; run(20); }
+			tx = -1; run(500);
+		}
+		if (!pass) { run(800); shot("box_shut"); }
+		tx = 233; ty = 200; run(40); tx = -1; run(500);
+		if (!pass) shot("box_shake1");
+		run(400);
+		if (!pass) shot("box_shake2");
+		ui_update_box(pass ? UPDATE_NONE : UPDATE_FOUND, "0.4.1");
+		run(700);
+		shot(pass ? "box_open_empty1" : "box_open_pizza1");
+		run(1500);
+		shot(pass ? "box_open_empty2" : "box_open_pizza2");
+		if (!pass) {
+			int b0 = nev;
+			tx = 233; ty = 200; run(40); tx = -1; run(100);
+			printf("pizza tap: %s\n", nev > b0 && evs[nev - 1].t == EV_UI_UPDATE_GO ? "installs" : "NOTHING");
+		}
+		ui_home(true); run(300);
+	}
 	/* Every emotion of the module, on the home, as eyes_<name>.ppm (two moments of each). */
 	const char *dir = getenv("EMOTIONS");
 	DIR *dp = dir ? opendir(dir) : NULL;
@@ -164,7 +233,14 @@ int main(void)
 	ui_chat_show(); run(500);
 	step("status storm");
 	ui_chat_add(true, "hello 😀"); ui_chat_add(false, "hi there"); ui_chat_delta("writing"); run(300); shot("chat");
-	ui_menu("0.2.0", NULL, 60, 90); run(300); shot("menu"); step("menu");
+	ui_menu("0.2.0", NULL, 60, 90, 30); run(300); shot("menu"); step("menu");
+	{ /* the menu scrolled to its choice rows */
+		lv_obj_t *scr = lv_screen_active(); lv_obj_t *l = lv_obj_get_child(scr, 0);
+		for (uint32_t i = 0; i < lv_obj_get_child_count(scr); i++) if (lv_obj_get_child_count(lv_obj_get_child(scr, i)) > 5) l = lv_obj_get_child(scr, i);
+		lv_obj_scroll_to_y(l, 260, LV_ANIM_OFF); run(300); shot("menu_fps");
+		ui_fps(4); run(1000); ui_fps(30); run(300); step("fps");
+		ui_debug(true); ui_home(true); run(2500); shot("debug"); ui_debug(false); run(100); ui_debug(true); step("debug");
+	}
 	ui_emotions(); run(300); step("emotions");
 	ui_eyes_play("angry"); run(3000); shot("angry"); ui_eyes_play("sad"); run(3000); shot("sad"); ui_eyes_play("sleepy"); run(3000); shot("sleepy"); ui_eyes_play("calm"); run(2500); shot("calm"); step("emotions played");
 	swipe(233); step("swipe on emotions");
@@ -174,7 +250,6 @@ int main(void)
 	ui_ask_close("a1"); run(500);
 	ui_confirm(CONFIRM_FORGET, "Forget?", "Forget"); run(300); swipe(233); step("confirm swipe");
 	ui_ota(10, "Downloading"); run(100); ui_ota(20, "Downloading"); run(100); ui_ota(30, "x"); run(400); shot("ota"); step("ota");
-	ui_toast("Paired"); run(3000);
 	for (int i = 0; i < 400; i++) run(250);
 	step("100 s idle");
 	printf("home after idle: %d\n", ui_home_active());

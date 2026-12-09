@@ -2,6 +2,12 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* The two cores: one draws and runs the interface (LVGL's task: the screens, the eyes, the props, the touches), the
+ * other everything under the hood (Wi-Fi, the network, the link to Yena, updates, the battery, the app's logic). A
+ * task made without a core goes to the second (cores.c), so nothing lands on the interface's by chance. */
+#define CORE_UI 1
+#define CORE_SYS 0
+
 typedef enum {
 	EV_UI_WIFI_PICK,     /* data: ssid, i: 1 when the network needs a password */
 	EV_UI_WIFI_RESCAN,
@@ -14,7 +20,11 @@ typedef enum {
 	EV_UI_BACK,
 	EV_UI_BRIGHTNESS,    /* i: percent */
 	EV_UI_SCREEN_OFF,    /* i: seconds without touches before the screen goes dark */
+	EV_UI_FPS,           /* i: frames a second */
+	EV_UI_DEBUG,         /* i: 1 to show the debug things (the frame counter) */
 	EV_UI_CONFIRM,       /* i: confirm purpose, data unused */
+	EV_UI_UPDATE_CHECK,  /* the pizza box was tapped: ask yena for an update (ui_update_box answers) */
+	EV_UI_UPDATE_GO,     /* the pizza in the box was tapped: install the update found */
 	EV_WIFI_SCAN,        /* data: wifi_scan_t */
 	EV_WIFI_UP,
 	EV_WIFI_DOWN,        /* i: reason */

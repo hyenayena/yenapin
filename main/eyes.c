@@ -6,12 +6,8 @@
 #include "esp_log.h"
 #include "esp_random.h"
 #include "esp_timer.h"
-#ifdef ESP_PLATFORM
-#include "freertos/FreeRTOS.h"
-#include "freertos/semphr.h"
-#include "freertos/task.h"
-#endif
 #include "eyes.h"
+#include "perf.h"
 #include "eyes_draw.h"
 #include "misc/cache/instance/lv_image_cache.h"
 
@@ -41,7 +37,6 @@ static const char *const FIELD[P_COUNT] = {"open", "w", "h", "r", "tilt", "top",
 					   "roll", "taper", "ph", "lidasym", "cross", "yaw", "hroll", "veins", "wet", NULL, NULL, NULL};
 
 /* A look moves the pupils inside the eyes and the eyes a little (at scale 1, for gx/gy = 1). */
-#define FRAME_US 33333
 #define GAZE_X 12.0f
 #define GAZE_Y 8.0f
 #define DEG ((float)M_PI / 180.0f)
@@ -108,6 +103,7 @@ static bool blink_twice;
 static float breath, breath_t;
 static bool paused;
 static int64_t last_us;
+static int64_t frame_us = 1000000 / 30; /* eyes_fps() */
 
 /* Being there: the character lives inside the pin and walks off into it before the screen goes dark, and comes back
  * from it when the screen wakes. */
@@ -118,6 +114,17 @@ static float away_side = 1; /* the side it leaves towards; it comes back from th
 static spring_t drift;    /* sideways offset while it goes or comes, at scale 1 */
 static float walk_t;      /* the phase of its steps */
 static float leave_from;  /* where a leave started (one that cuts an arrival short starts on the way) */
+static lv_timer_t *tick_timer;
+static int pan_y; /* the home's pages: the eyes' pictures slide up with the page (screen pixels), held meanwhile */
+/* Coming into a screen from above its top edge (eyes_drop_in): an offset like pan_y, but the eyes go on living. */
+enum { DROP_NONE, DROP_HIDDEN, DROP_FALLING };
+static int drop_state;
+static int drop_y;
+static float drop_t; /* seconds into the fall (below 0: still waiting above the edge) */
+#define DROP_FROM (-230)
+#define DROP_S 0.5f
+#define OFF_Y (pan_y + drop_y)
+static void set_drop(int y);
 #define LEAVE_S 1.3f
 #define ARRIVE_S 1.6f
 /* far enough to be past the edge of the round screen in every layout (at scale 1: x1.5 on the home) */
@@ -525,7 +532,7 @@ static void fit(frame_t *f)
 static void invalidate(eye_rect_t r)
 {
 	if (r.x2 < r.x1 || r.y2 < r.y1) return;
-	lv_area_t a = {r.x1, r.y1, r.x2, r.y2};
+	lv_area_t a = {r.x1, r.y1 + OFF_Y, r.x2, r.y2 + OFF_Y}; /* where it is drawn */
 	lv_obj_invalidate_area(obj, &a);
 }
 
@@ -616,17 +623,16 @@ static void show(eye_slot_t *e, int what, const eye_geo_t *g, eye_rect_t r, bool
 	invalidate(diff ? *diff : r);
 }
 
-/* Each eye is painted into its back buffer by its helper task (the two run on both cores), then the buffers swap; the
- * shown image stays whole until then, and comparing the two finds the pixels to send. Helpers touch only their back
- * buffer; LVGL calls stay in this task, which waits for them. */
-static struct {
-	int what;
+/* Each eye is painted into its back buffer, then the buffers swap; the shown image stays whole until then, and
+ * comparing the two finds the pixels to send. All in LVGL's task, on the interface's core (app.h): the other core is
+ * left to the system. */
+typedef struct {
 	eye_geo_t g;
 	eye_rect_t r;
 	bool opaque;
 	bool same_box;   /* the box and format of the shown image: compare with it */
 	eye_rect_t diff; /* then: what differs (empty when nothing) */
-} pend[2];
+} pend_t;
 
 /* The pixels where two images of the same box differ, in screen coordinates (empty when none). */
 static eye_rect_t changed(const void *a, const void *b, eye_rect_t r, bool opq)
@@ -647,91 +653,22 @@ static eye_rect_t changed(const void *a, const void *b, eye_rect_t r, bool opq)
 	return d;
 }
 
-/* Paints eye i's pending frame into its back buffer and, when it keeps the box, finds what changed. */
-static void render_pending(int i)
-{
-	eye_slot_t *e = &eye[i];
-	eye_render(&pend[i].g, e->buf[!e->front], pend[i].r, pend[i].opaque);
-	if (pend[i].same_box) pend[i].diff = changed(e->buf[!e->front], e->buf[e->front], pend[i].r, pend[i].opaque);
-}
-static int in_flight;
-
-#ifdef ESP_PLATFORM
-static TaskHandle_t helper[2];
-static SemaphoreHandle_t job_go[2], job_done;
-static bool no_helpers;
-
-static void helper_task(void *arg)
-{
-	int i = (int)(intptr_t)arg;
-	for (;;) {
-		xSemaphoreTake(job_go[i], portMAX_DELAY);
-		render_pending(i);
-		xSemaphoreGive(job_done);
-	}
-}
-
-static void start_helpers(void)
-{
-	job_done = xSemaphoreCreateCounting(2, 0);
-	UBaseType_t prio = uxTaskPriorityGet(NULL);
-	for (int i = 0; i < 2 && job_done; i++) {
-		job_go[i] = xSemaphoreCreateBinary();
-		if (!job_go[i] || xTaskCreate(helper_task, "eyes", 6144, (void *)(intptr_t)i, prio, &helper[i]) != pdPASS) {
-			no_helpers = true;
-			ESP_LOGW(TAG, "no helper tasks: the eyes are painted in the LVGL task");
-			return;
-		}
-	}
-	if (!job_done) no_helpers = true;
-}
-#endif
-
-/* Waits for the helpers and shows what they painted. */
-static void collect(void)
-{
-#ifdef ESP_PLATFORM
-	for (; in_flight > 0; in_flight--) xSemaphoreTake(job_done, portMAX_DELAY);
-#endif
-	for (int i = 0; i < 2; i++)
-		if (pend[i].what == P_RENDER) {
-			show(&eye[i], P_RENDER, &pend[i].g, pend[i].r, pend[i].opaque, pend[i].same_box ? &pend[i].diff : NULL);
-			pend[i].what = P_NONE;
-		}
-}
-
-/* This frame's eyes: moved ones are shifted, changed ones painted, both at once on the two cores. Painting in the
- * background while LVGL sends the last frame was tried: the two then fight over the cores and the PSRAM, and frames
- * got slower. */
+/* This frame's eyes: moved ones are shifted, changed ones painted and shown. */
 static void paint_both(const eye_geo_t *g)
 {
 	for (int i = 0; i < 2; i++) {
-		eye_rect_t r;
-		int what = plan(&eye[i], &g[i], &r);
-		if (what == P_SHIFT) show(&eye[i], P_SHIFT, &g[i], r, opaque, NULL);
+		eye_slot_t *e = &eye[i];
+		pend_t p;
+		int what = plan(e, &g[i], &p.r);
+		if (what == P_SHIFT) show(e, P_SHIFT, &g[i], p.r, opaque, NULL);
 		if (what != P_RENDER) continue;
-		pend[i].what = P_RENDER;
-		pend[i].g = g[i];
-		pend[i].r = r;
-		pend[i].opaque = opaque;
-		const eye_slot_t *e = &eye[i];
-		pend[i].same_box = e->shown && e->opaque == opaque && memcmp(&e->rect, &r, sizeof(r)) == 0;
+		p.g = g[i];
+		p.opaque = opaque;
+		p.same_box = e->shown && e->opaque == opaque && memcmp(&e->rect, &p.r, sizeof(p.r)) == 0;
+		eye_render(&p.g, e->buf[!e->front], p.r, p.opaque);
+		if (p.same_box) p.diff = changed(e->buf[!e->front], e->buf[e->front], p.r, p.opaque);
+		show(e, P_RENDER, &p.g, p.r, p.opaque, p.same_box ? &p.diff : NULL);
 	}
-#ifdef ESP_PLATFORM
-	if (!helper[0] && !no_helpers) start_helpers();
-	if (!no_helpers) {
-		for (int i = 0; i < 2; i++)
-			if (pend[i].what == P_RENDER) {
-				in_flight++;
-				xSemaphoreGive(job_go[i]);
-			}
-		collect();
-		return;
-	}
-#endif
-	for (int i = 0; i < 2; i++)
-		if (pend[i].what == P_RENDER) render_pending(i);
-	collect();
 }
 
 static void draw_cb(lv_event_t *ev)
@@ -744,7 +681,7 @@ static void draw_cb(lv_event_t *ev)
 		lv_draw_image_dsc_t d;
 		lv_draw_image_dsc_init(&d);
 		d.src = &e->img;
-		lv_area_t a = {e->rect.x1, e->rect.y1, e->rect.x2, e->rect.y2};
+		lv_area_t a = {e->rect.x1, e->rect.y1 + OFF_Y, e->rect.x2, e->rect.y2 + OFF_Y};
 		lv_draw_image(layer, &d, &a);
 	}
 }
@@ -783,16 +720,32 @@ void eyes_mark_font(const lv_font_t *font)
 /* ---------- the frame clock ---------- */
 
 
-static void tick(lv_timer_t *t)
+static void tick_body(lv_timer_t *t)
 {
 	(void)t;
 	int64_t now = esp_timer_get_time();
-	/* 30 frames a second, on a fixed schedule (one frame late at most, never catching up in a burst) */
+	/* eyes_fps() frames a second, on a fixed schedule (one frame late at most, never catching up in a burst) */
 	static int64_t next_frame;
 	if (now < next_frame) return;
-	next_frame = now - next_frame > FRAME_US ? now + FRAME_US : next_frame + FRAME_US;
-	float dt = clampf((now - last_us) / 1e6f, 0.001f, 0.1f);
+	next_frame = now - next_frame > frame_us ? now + frame_us : next_frame + frame_us;
+	/* up to a frame at the lowest rate (4 a second): slower frames, the same speed */
+	float dt = clampf((now - last_us) / 1e6f, 0.001f, 0.3f);
 	last_us = now;
+	/* held while the home's page is away or moving (eyes_pan): their pictures only move */
+	if (pan_y != 0) return;
+	if (drop_state == DROP_HIDDEN) return;
+	if (drop_state == DROP_FALLING) {
+		drop_t += dt;
+		float k = clampf(drop_t / DROP_S, 0, 1);
+		/* out quickly, a little past its place, back onto it */
+		float u = k - 1, e = 1 + 2.2f * u * u * u + 1.2f * u * u;
+		int y = (int)lroundf(DROP_FROM * (1 - e));
+		if (k >= 1) {
+			y = 0;
+			drop_state = DROP_NONE;
+		}
+		set_drop(y);
+	}
 	if (paused || cur < 0) return;
 	const emotion_t *em = &list[cur];
 	if (anim >= em->na) anim = 0;
@@ -908,7 +861,8 @@ static void tick(lv_timer_t *t)
 		if (mark) lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
 		return;
 	}
-	if (mark && away == HERE && lv_obj_has_flag(mark, LV_OBJ_FLAG_HIDDEN)) show_mark();
+	if (mark && away == HERE && drop_state == DROP_NONE && lv_obj_has_flag(mark, LV_OBJ_FLAG_HIDDEN)) show_mark();
+	if (mark && drop_state != DROP_NONE) lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
 	if (mark && away != HERE) lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
 
 	eye_geo_t g[2];
@@ -920,6 +874,27 @@ static void tick(lv_timer_t *t)
 	opaque = home_layout && apart;
 	paint_both(g);
 	place_mark(&f, shake);
+}
+
+/* The frame, timed when it painted anything (most calls only find it is not time yet). */
+static void tick(lv_timer_t *t)
+{
+	int64_t t0 = esp_timer_get_time();
+	static int64_t last_frame;
+	tick_body(t);
+	if (last_us != last_frame) {
+		last_frame = last_us;
+		if (!paused) perf_add(&perf_eyes, esp_timer_get_time() - t0);
+	}
+}
+
+/* a quarter of a frame: on time within that, without waking LVGL's task 250 times a second (it was every 4 ms) */
+static uint32_t tick_ms(void) { return LV_CLAMP(4, (uint32_t)(frame_us / 4000), 60); }
+
+void eyes_fps(int fps)
+{
+	frame_us = 1000000 / (fps < 1 ? 1 : fps);
+	if (tick_timer) lv_timer_set_period(tick_timer, tick_ms());
 }
 
 void eyes_layout(eyes_layout_t layout)
@@ -976,6 +951,50 @@ void eyes_leave(void)
 bool eyes_gone(void) { return away == GONE; }
 
 bool eyes_here(void) { return away == HERE; }
+
+/* The pictures move: only the old and the new place of each eye are redrawn. */
+static void set_drop(int y)
+{
+	if (y == drop_y) return;
+	for (int i = 0; i < 2; i++)
+		if (eye[i].shown) invalidate(eye[i].rect);
+	drop_y = y;
+	for (int i = 0; i < 2; i++)
+		if (eye[i].shown) invalidate(eye[i].rect);
+}
+
+/* The pictures move, nothing is painted: only the old and the new place of each eye are redrawn. */
+void eyes_pan(int y)
+{
+	if (y == pan_y) return;
+	for (int i = 0; i < 2; i++)
+		if (eye[i].shown) invalidate(eye[i].rect);
+	pan_y = y;
+	for (int i = 0; i < 2; i++)
+		if (eye[i].shown) invalidate(eye[i].rect);
+	/* the mark keeps clear of the top edge, so it would not go up with the page: hidden while the page is away */
+	if (mark && pan_y != 0) lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
+}
+
+void eyes_hide(void)
+{
+	drop_state = DROP_HIDDEN;
+	set_drop(-LV_VER_RES - 1);
+	if (mark) lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
+}
+
+void eyes_drop_in(int delay_ms)
+{
+	/* the new layout's place and size at once; the face stays as it was (the emotion goes on, not from its start) */
+	lay_y.x = lay_ty;
+	lay_s.x = lay_ts;
+	lay_y.v = lay_s.v = 0;
+	last_us = esp_timer_get_time();
+	/* still out of sight: their pictures are the old layout's (big ones on the home) until the next frame paints them
+	 * anew, and that frame moves them to the edge */
+	drop_state = DROP_FALLING;
+	drop_t = -delay_ms / 1000.0f;
+}
 
 void eyes_settle(void)
 {
@@ -1042,5 +1061,5 @@ void eyes_init(void)
 	lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_remove_flag(mark, LV_OBJ_FLAG_CLICKABLE);
 	/* polled often, paced by tick() itself: a frame that takes long does not also push the next one back */
-	lv_timer_create(tick, 4, NULL);
+	tick_timer = lv_timer_create(tick, tick_ms(), NULL);
 }

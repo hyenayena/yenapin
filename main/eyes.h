@@ -37,8 +37,16 @@ bool eyes_gone(void);
 void eyes_arrive(void);
 /* True while it is simply there (not leaving, gone or on its way in). */
 bool eyes_here(void);
+/* Moves the pair up (y < 0) by screen pixels with the home's page (past a screen height nothing is drawn). */
+void eyes_pan(int y);
 /* Jumps to the layout and the current emotion's pose at once, no glide (before it is first shown). */
 void eyes_settle(void);
+/* Takes the eyes off the screen (above its top edge) until eyes_drop_in. */
+void eyes_hide(void);
+/* After delay_ms the eyes, in the current layout's pose, come down from above the top edge onto their place. */
+void eyes_drop_in(int delay_ms);
+/* Frames a second the eyes are painted at (30 until set). */
+void eyes_fps(int fps);
 
 /* Adds or replaces an emotion from its JSON (the pin module's format); false when it does not parse. */
 bool eyes_define(const cJSON *json);

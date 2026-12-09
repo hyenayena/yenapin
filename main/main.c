@@ -48,6 +48,7 @@ static bool online = false;
 static chat_state_t chat_state = CHAT_NONE;
 static int brightness;
 static int screen_off; /* seconds */
+static int fps;
 static cJSON *asks[ASK_MAX];
 static int ask_count = 0;
 static bool ask_shown = false;
@@ -57,8 +58,11 @@ static struct {
 	char sha[65];
 	size_t size;
 	bool asked;
+	bool box;      /* asked by the pizza box: its answer goes to ui_update_box */
+	bool box_wait; /* the box asked while yena was not connected (just woken, reconnecting): asked once it is */
 } update;
 static esp_timer_handle_t retry_timer;
+static bool have_net = false; /* a network is remembered: Wi-Fi keeps looking for it while it is not up */
 static bool sleep_wanted = false; /* the screen went dark; the pin sleeps as soon as nothing keeps it up */
 
 #define EMPTY_SHOW_MS 2500
@@ -72,10 +76,21 @@ char *app_strdup(const char *s)
 	return d;
 }
 
+/* The queue keeps room for the interface. Its task (on its own core) holds the display lock while it posts, and
+ * this task takes that lock for every ui_* call: when yena's messages filled the queue (a burst of emotions on
+ * connecting), a tap waited for room that only this task could make, this task waited for the lock, and after a
+ * second the tap was dropped (the update box got no answer). So the interface never waits (the reserve is its),
+ * and everyone else waits while the queue is nearly full. */
+#define QUEUE_LEN 48
+#define QUEUE_RESERVE 12
+
 void app_post(app_event_type_t type, int i, void *data)
 {
 	app_event_t ev = {.type = type, .i = i, .data = data};
-	if (xQueueSend(queue, &ev, pdMS_TO_TICKS(1000)) != pdTRUE) {
+	bool ui = xPortGetCoreID() == CORE_UI;
+	if (!ui)
+		for (int w = 0; w < 500 && uxQueueSpacesAvailable(queue) <= QUEUE_RESERVE; w++) vTaskDelay(pdMS_TO_TICKS(10));
+	if (xQueueSend(queue, &ev, ui ? 0 : pdMS_TO_TICKS(1000)) != pdTRUE) {
 		ESP_LOGW(TAG, "event queue full, dropped %d", type);
 		if (type == EV_LINK_MSG || type == EV_UI_ANSWER) cJSON_Delete(data);
 		else free(data);
@@ -90,7 +105,7 @@ static void send_simple(const char *type)
 {
 	cJSON *j = cJSON_CreateObject();
 	cJSON_AddStringToObject(j, "t", type);
-	link_send(j);
+	if (!link_send(j)) ESP_LOGW(TAG, "%s: not sent", type);
 	cJSON_Delete(j);
 }
 
@@ -274,7 +289,7 @@ static void on_message(cJSON *j)
 	} else if (strcmp(t, "asked") == 0) {
 		drop_ask(jstr(j, "id"));
 	} else if (strcmp(t, "err") == 0) {
-		ui_toast(jstr(j, "x"));
+		ESP_LOGI(TAG, "%s", jstr(j, "x"));
 	} else if (strcmp(t, "emotion") == 0) {
 		/* An emotion from Yena's editor (new or changed); the one chosen on the pin keeps playing. */
 		ui_eyes_define(cJSON_GetObjectItemCaseSensitive(j, "e"));
@@ -287,10 +302,12 @@ static void on_message(cJSON *j)
 		ui_eyes_play(jstr(j, "name"));
 	} else if (strcmp(t, "update") == 0) {
 		const char *ver = jstr(j, "ver");
+		ESP_LOGI(TAG, "box: update message, ver '%s', mine %s, asked by the box %d", ver, fw(), update.box);
 		const cJSON *size = cJSON_GetObjectItemCaseSensitive(j, "size");
 		if (!ver[0] || strcmp(ver, fw()) == 0 || !cJSON_IsNumber(size) || !fw_path_ok(jstr(j, "url"))) {
 			update.ver[0] = 0;
-			if (update.asked) ui_toast("The firmware is up to date");
+			if (update.asked) ESP_LOGI(TAG, "The firmware is up to date");
+			if (update.box) ui_update_box(UPDATE_NONE, NULL);
 		} else {
 			strlcpy(update.ver, ver, sizeof(update.ver));
 			strlcpy(update.url, jstr(j, "url"), sizeof(update.url));
@@ -298,10 +315,13 @@ static void on_message(cJSON *j)
 			update.size = (size_t)size->valuedouble;
 			char q[80];
 			snprintf(q, sizeof(q), "Update to %s?", update.ver);
-			if (update.asked) ui_confirm(CONFIRM_UPDATE, q, "Update");
-			else ui_toast("A firmware update is available");
+			if (update.box) ui_update_box(UPDATE_FOUND, update.ver);
+			else if (update.asked) ui_confirm(CONFIRM_UPDATE, q, "Update");
+			else ESP_LOGI(TAG, "A firmware update is available");
 		}
 		update.asked = false;
+		update.box = false;
+		update.box_wait = false;
 	}
 }
 
@@ -321,12 +341,16 @@ static void on_link_state(link_state_t st, char *text)
 		break;
 	case LINK_PAIRED:
 		pair_code[0] = 0;
-		ui_toast("Paired with Yena");
+		ESP_LOGI(TAG, "Paired with Yena");
 		break;
 	case LINK_ONLINE:
 		online = true;
 		ota_confirm();
 		send_simple("sync");
+		if (update.box_wait) {
+			update.box_wait = false;
+			send_simple("update?");
+		}
 		if (screen != S_TEXT && screen != S_MENU && screen != S_OTA) show_chat();
 		else ui_chat_state(chat_state, NULL, true);
 		break;
@@ -338,13 +362,13 @@ static void on_link_state(link_state_t st, char *text)
 		break;
 	case LINK_UNPAIRED:
 		online = false;
-		ui_toast("Yena does not know this pin; pair it again");
+		ESP_LOGI(TAG, "Yena does not know this pin; pair it again");
 		esp_timer_stop(retry_timer);
 		esp_timer_start_once(retry_timer, 1500 * 1000);
 		break;
 	case LINK_ERROR:
 		online = false;
-		ui_toast(text ? text : "Connection error");
+		ESP_LOGI(TAG, "%s", text ? text : "Connection error");
 		esp_timer_stop(retry_timer);
 		esp_timer_start_once(retry_timer, 3000 * 1000);
 		break;
@@ -366,7 +390,7 @@ static void on_text_done(text_purpose_t purpose, char *text)
 	case TEXT_SERVER: {
 		char next[128];
 		if (!normalize_server(text, next, sizeof(next))) {
-			ui_toast("Enter an address like https://yena.example.com");
+			ESP_LOGI(TAG, "Enter an address like https://yena.example.com");
 			ui_text(TEXT_SERVER, "Yena server address", text, false);
 			break;
 		}
@@ -387,7 +411,7 @@ static void on_text_done(text_purpose_t purpose, char *text)
 			cJSON_AddStringToObject(j, "x", text);
 			if (!link_send(j)) {
 				draft = app_strdup(text);
-				ui_toast("Not connected; the message is kept");
+				ESP_LOGI(TAG, "Not connected; the message is kept");
 			}
 			cJSON_Delete(j);
 		}
@@ -423,7 +447,7 @@ static void on_menu(menu_item_t item)
 	switch (item) {
 	case MENU_OPEN:
 		screen = S_MENU;
-		ui_menu(fw(), update.ver, brightness, screen_off);
+		ui_menu(fw(), update.ver, brightness, screen_off, fps);
 		break;
 	case MENU_BACK:
 	case MENU_CHAT:
@@ -451,9 +475,9 @@ static void on_menu(menu_item_t item)
 		} else if (online) {
 			update.asked = true;
 			send_simple("update?");
-			ui_toast("Checking for updates");
+			ESP_LOGI(TAG, "Checking for updates");
 		} else {
-			ui_toast("Not connected to Yena");
+			ESP_LOGI(TAG, "Not connected to Yena");
 		}
 		break;
 	case MENU_FORGET:
@@ -549,7 +573,7 @@ static void handle(app_event_t *ev)
 	case EV_UI_BACK:
 		/* A swipe from the left edge: one step back. */
 		if (screen == S_EYES) on_menu(MENU_OPEN);
-		else if (screen == S_WIFI_LIST && !wifi_is_up()) ui_toast("Pick a network first");
+		else if (screen == S_WIFI_LIST && !wifi_is_up()) ESP_LOGI(TAG, "Pick a network first");
 		else if (screen != S_OTA && screen != S_CHAT) show_main();
 		break;
 	case EV_UI_EMOTION:
@@ -565,6 +589,31 @@ static void handle(app_event_t *ev)
 		store_set_i32("screenoff", screen_off);
 		ui_screen_off(screen_off);
 		break;
+	case EV_UI_FPS:
+		fps = ev->i;
+		store_set_i32("fps", fps);
+		ui_fps(fps);
+		break;
+	case EV_UI_DEBUG:
+		store_set_i32("debug", ev->i);
+		ui_debug(ev->i);
+		break;
+	case EV_UI_UPDATE_CHECK:
+		ESP_LOGI(TAG, "box: check (online %d)", online);
+		/* the box keeps shaking meanwhile and gives up on its own (ui.c): no "offline" at once, the link is often
+		 * only coming back after a wake */
+		update.box = true;
+		if (online) {
+			send_simple("update?");
+			ESP_LOGI(TAG, "Checking for updates");
+		} else {
+			update.box_wait = true;
+			ESP_LOGI(TAG, "Checking for updates once Yena is connected");
+		}
+		break;
+	case EV_UI_UPDATE_GO:
+		on_confirm(CONFIRM_UPDATE);
+		break;
 	case EV_UI_CONFIRM:
 		on_confirm((confirm_t)ev->i);
 		break;
@@ -572,7 +621,8 @@ static void handle(app_event_t *ev)
 		if (screen == S_WIFI_LIST) ui_wifi_list(ev->data);
 		break;
 	case EV_WIFI_UP:
-		ui_toast("Wi-Fi connected");
+		have_net = true;
+		ESP_LOGI(TAG, "Wi-Fi connected");
 		if (!server[0]) show_main();
 		else {
 			if (screen == S_WIFI_JOIN || screen == S_WIFI_LIST) show_link();
@@ -587,7 +637,7 @@ static void handle(app_event_t *ev)
 		if (screen == S_LINK || screen == S_PAIRING) show_main();
 		break;
 	case EV_WIFI_FAIL:
-		ui_toast(ev->i == 15 || ev->i == 202 || ev->i == 204 ? "Wrong password" : "Could not connect");
+		ESP_LOGI(TAG, "%s", ev->i == 15 || ev->i == 202 || ev->i == 204 ? "Wrong password" : "Could not connect");
 		show_wifi_list();
 		break;
 	case EV_LINK_STATE:
@@ -610,22 +660,27 @@ static void handle(app_event_t *ev)
 		battery_t b = battery_unpack(ev->i);
 		if (battery_empty(&b)) go_empty();
 		ui_battery(b);
+		ui_battery_est(battery_estimate(b.percent));
 		break;
 	}
 	case EV_UI_DARK:
 		sleep_wanted = true;
 		break;
 	case EV_OTA_FAIL:
-		ui_toast(ev->data ? ev->data : "Update failed");
+		ESP_LOGI(TAG, "%s", ev->data ? ev->data : "Update failed");
 		show_main();
 		break;
 	}
 	free(ev->data);
+	ui_wifi_state(wifi_is_up() ? WIFI_UI_UP : have_net ? WIFI_UI_JOINING : WIFI_UI_OFF, wifi_ssid());
 }
 
 void app_main(void)
 {
-	queue = xQueueCreate(32, sizeof(app_event_t));
+	/* up from 1 (under the panel's sender, 7, which mostly waits on the bus): busy moments on this core left it no
+	 * time to take the display lock when LVGL's task let it go (ui.c) */
+	vTaskPrioritySet(NULL, 6);
+	queue = xQueueCreate(QUEUE_LEN, sizeof(app_event_t));
 	store_init();
 	ESP_ERROR_CHECK(esp_event_loop_create_default());
 	if (!proto_init()) ESP_LOGE(TAG, "libsodium init failed");
@@ -635,13 +690,17 @@ void app_main(void)
 	bool empty = battery_read(&bat) && battery_empty(&bat);
 	store_get_str("server", server, sizeof(server));
 	store_net_t nets[1];
-	bool have_net = store_nets(nets, 1) > 0;
+	have_net = store_nets(nets, 1) > 0;
+
 	/* A set-up pin starts on its eyes: the panel lights on them and the character walks in; the button opens the rest. */
 	ui_init(brightness, have_net && server[0]);
 	battery_start();
 	if (empty) go_empty();
 	screen_off = store_get_i32("screenoff", SCREEN_OFF_DEFAULT);
 	ui_screen_off(screen_off);
+	fps = store_get_i32("fps", FPS_DEFAULT);
+	ui_fps(fps);
+	ui_debug(store_get_i32("debug", 0) != 0);
 	char em[EYES_NAME + 1];
 	if (store_get_str("emote", em, sizeof(em))) ui_eyes_play(em);
 	ui_start();
@@ -653,6 +712,7 @@ void app_main(void)
 	wifi_init();
 	ESP_LOGI(TAG, "yenapin %s (reset %d, wake causes 0x%lx)", fw(), esp_reset_reason(), (unsigned long)esp_sleep_get_wakeup_causes());
 
+	ui_wifi_state(have_net ? WIFI_UI_JOINING : WIFI_UI_OFF, NULL);
 	if (have_net) {
 		screen = S_WIFI_JOIN;
 		ui_status(LV_SYMBOL_WIFI, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);

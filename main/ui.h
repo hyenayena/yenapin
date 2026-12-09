@@ -53,6 +53,14 @@ void ui_empty(void);
 /* The home shows only the eyes (asks still come up over it); the button toggles it, a minute untouched returns to it. */
 void ui_home(bool on);
 bool ui_home_active(void);
+/* Wi-Fi on the home's second page (a swipe left from the eyes): its logo lit when up, waves going out while it
+ * looks for a known network, faint without one; a tap opens the networks (EV_UI_MENU MENU_WIFI). */
+typedef enum {
+	WIFI_UI_OFF,
+	WIFI_UI_JOINING,
+	WIFI_UI_UP,
+} wifi_ui_t;
+void ui_wifi_state(wifi_ui_t st, const char *ssid);
 /* The hardware button: wakes a dark screen, else toggles the home. */
 void ui_button(void);
 
@@ -64,9 +72,16 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 void ui_pairing(const char *code, const char *server);
 /* Seconds without touches before the screen goes dark, until the menu sets another time. */
 #define SCREEN_OFF_DEFAULT 90
-void ui_menu(const char *fw, const char *update, int brightness, int screen_off);
+/* The frame rate (4 to 40): the eyes, the props and the screen's refresh, all held to it to save the battery. */
+#define FPS_DEFAULT 30
+void ui_fps(int fps);
+/* Debug mode: a frame counter at the top, green like an old terminal; set in the menu. */
+void ui_debug(bool on);
+void ui_menu(const char *fw, const char *update, int brightness, int screen_off, int fps);
 /* The battery on the chat screen (a can with the percent inside, a bolt while on power) and in the menu. */
 void ui_battery(battery_t b);
+/* What the battery lasts, on the home's battery page. */
+void ui_battery_est(battery_est_t e);
 /* The emotions test page (settings): tapping one plays it and posts EV_UI_EMOTION with its name. */
 void ui_emotions(void);
 bool ui_eyes_play(const char *name);
@@ -74,7 +89,6 @@ bool ui_eyes_define(const cJSON *json);
 void ui_eyes_keep(const cJSON *names);
 void ui_confirm(confirm_t what, const char *question, const char *yes);
 void ui_ota(int pct, const char *text);
-void ui_toast(const char *text);
 
 void ui_chat_show(void);
 bool ui_chat_visible(void);
@@ -90,3 +104,11 @@ void ui_ask_other(const char *text);
 void ui_ask_resume(void);
 void ui_ask_close(const char *id);
 bool ui_ask_open(void);
+
+/* What the pizza box on the home's update page shows when it opens (after EV_UI_UPDATE_CHECK). */
+typedef enum {
+	UPDATE_NONE,    /* up to date: an empty box, a cobweb in its corner */
+	UPDATE_FOUND,   /* ver: a pizza inside; a tap on it posts EV_UI_UPDATE_GO */
+	UPDATE_OFFLINE, /* no answer: it stays shut */
+} update_box_t;
+void ui_update_box(update_box_t what, const char *ver);

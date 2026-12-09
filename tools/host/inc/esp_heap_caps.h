@@ -7,3 +7,5 @@
 #define heap_caps_calloc(n, s, c) calloc(n, s)
 #define heap_caps_realloc(p, s, c) realloc(p, s)
 #define heap_caps_free(p) free(p)
+#define MALLOC_CAP_DMA 8
+#define heap_caps_get_largest_free_block(c) ((size_t)1 << 30)
