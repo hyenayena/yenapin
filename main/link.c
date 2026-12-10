@@ -180,6 +180,7 @@ static void on_text(const char *s, size_t len)
 			cJSON_AddStringToObject(a, "fw", fw_version());
 			cJSON_AddNumberToObject(a, "logs", plog_count());
 			if (plog_full()) cJSON_AddTrueToObject(a, "push");
+			cJSON_AddBoolToObject(a, "debug", store_get_i32("debug", 0) != 0);
 			hs = HS_AUTH;
 			seal_send(a);
 			cJSON_Delete(a);

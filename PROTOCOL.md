@@ -24,7 +24,7 @@ A wait ends after 10 minutes (`error` `expired`); the pin then shows a new code.
 2. yena → `{"t":"hello","e":"<ephemeral>","n":"<16 random bytes>"}`, or `{"t":"error","code":"unknown-device"}` when it does not know the id (the pin erases its key and pairs again)
 3. Both: `okm = HKDF(salt = dk, ikm = X25519, info = "yenapin-session-v1" ‖ len(dev) as one byte ‖ dev ‖ e_pin ‖ e_yena ‖ n_pin ‖ n_yena, 64)`; the pin sends with `okm[0..32]`, yena with `okm[32..64]`.
 4. Every later frame is binary: `ChaCha20-Poly1305(key, nonce = 4 zero bytes ‖ counter as 8 bytes little endian, no associated data)` over UTF-8 JSON; each direction counts from 0. A frame that does not open ends the connection.
-5. The pin's first frame is `{"t":"auth","fw":"x.y.z","logs":<lines>,"push":true}`; yena answers `{"t":"ready","name":"<pin name>","logs":true}`. `logs` and `push` are about the pin's log (see Logs); `push` and the `logs` of `ready` are left out when false.
+5. The pin's first frame is `{"t":"auth","fw":"x.y.z","logs":<lines>,"push":true,"debug":false}`; yena answers `{"t":"ready","name":"<pin name>","logs":true,"debug":true}`. `logs` and `push` are about the pin's log (see Logs); `push` and the `logs` of `ready` are left out when false. `debug` in `auth` is the pin's debug mode; yena adds `debug` to `ready` only to change it (`pin debug`), and the pin stores the new mode as if it were set in its settings.
 
 Fresh ephemeral keys on both sides give forward secrecy; the counters stop replays and reordering. At most 64 KiB per message.
 

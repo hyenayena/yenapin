@@ -275,6 +275,8 @@ static void on_message(cJSON *j)
 {
 	const char *t = jstr(j, "t");
 	if (strcmp(t, "ready") == 0) {
+		const cJSON *dbg = cJSON_GetObjectItemCaseSensitive(j, "debug");
+		if (cJSON_IsBool(dbg)) app_post(EV_UI_DEBUG, cJSON_IsTrue(dbg), NULL);
 		if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "logs"))) {
 			logs_upto = plog_cut();
 			send_log_part();
