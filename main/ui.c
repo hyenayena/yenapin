@@ -555,8 +555,9 @@ bool ui_dark(void)
 	return d;
 }
 
-/* The battery is empty: a small dim face and an empty battery on black, nothing else, the panel nearly off. */
-void ui_empty(void)
+/* The battery is empty: a small dim sad face and the battery with its percent on black, nothing else, the panel
+ * nearly off. */
+void ui_empty(int percent)
 {
 	lock();
 	eyes_pause(true);
@@ -585,17 +586,18 @@ void ui_empty(void)
 		lv_obj_set_style_bg_opa(e, LV_OPA_COVER, 0);
 		lv_obj_align(e, LV_ALIGN_CENTER, i ? 10 : -10, -7);
 	}
-	lv_obj_t *smile = lv_arc_create(face);
-	lv_obj_remove_style_all(smile);
-	lv_obj_set_size(smile, 30, 30);
-	lv_arc_set_bg_angles(smile, 30, 150);
-	lv_obj_set_style_arc_width(smile, 3, LV_PART_MAIN);
-	lv_obj_set_style_arc_color(smile, dim, LV_PART_MAIN);
-	lv_obj_set_style_arc_rounded(smile, true, LV_PART_MAIN);
-	lv_obj_remove_flag(smile, LV_OBJ_FLAG_CLICKABLE);
-	lv_obj_align(smile, LV_ALIGN_CENTER, 0, -4);
+	/* the top of a circle low in the face: a frown */
+	lv_obj_t *frown = lv_arc_create(face);
+	lv_obj_remove_style_all(frown);
+	lv_obj_set_size(frown, 30, 30);
+	lv_arc_set_bg_angles(frown, 215, 325);
+	lv_obj_set_style_arc_width(frown, 3, LV_PART_MAIN);
+	lv_obj_set_style_arc_color(frown, dim, LV_PART_MAIN);
+	lv_obj_set_style_arc_rounded(frown, true, LV_PART_MAIN);
+	lv_obj_remove_flag(frown, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_align(frown, LV_ALIGN_CENTER, 0, 21);
 	lv_obj_t *bat_l = lv_label_create(o);
-	lv_label_set_text(bat_l, LV_SYMBOL_BATTERY_EMPTY);
+	lv_label_set_text_fmt(bat_l, LV_SYMBOL_BATTERY_EMPTY " %d%%", percent);
 	lv_obj_set_style_text_font(bat_l, &lv_font_montserrat_28, 0);
 	lv_obj_set_style_text_color(bat_l, lv_color_hex(0x6A2427), 0);
 	lv_obj_align(bat_l, LV_ALIGN_CENTER, 0, 40);

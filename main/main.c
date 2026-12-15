@@ -258,15 +258,15 @@ static void maybe_sleep(void)
 	power_sleep();
 }
 
-/* The battery is at 0 % without USB power: the face and the empty battery for a moment, then sleep; every press of
- * the button shows them again until the pin is plugged in. */
-static void go_empty(void)
+/* The battery is at its cutoff without USB power: a sad face and the battery for a moment, then the power goes off;
+ * every press of the button shows them again until the pin is plugged in. */
+static void go_empty(const battery_t *b)
 {
-	ESP_LOGW(TAG, "battery empty");
+	ESP_LOGW(TAG, "battery empty: %d %%, %d mV", b->percent, b->mv);
 	link_stop();
-	ui_empty();
+	ui_empty(b->percent);
 	vTaskDelay(pdMS_TO_TICKS(EMPTY_SHOW_MS));
-	power_sleep();
+	power_off();
 }
 
 /* ---------- link messages ---------- */
@@ -664,7 +664,7 @@ static void handle(app_event_t *ev)
 		break;
 	case EV_BATTERY: {
 		battery_t b = battery_unpack(ev->i);
-		if (battery_empty(&b)) go_empty();
+		if (battery_empty(&b)) go_empty(&b);
 		ui_battery(b);
 		ui_battery_est(battery_estimate(b.percent));
 		break;
@@ -702,7 +702,7 @@ void app_main(void)
 	/* A set-up pin starts on its eyes: the panel lights on them and the character walks in; the button opens the rest. */
 	ui_init(brightness, have_net && server[0]);
 	battery_start();
-	if (empty) go_empty();
+	if (empty) go_empty(&bat);
 	screen_off = store_get_i32("screenoff", SCREEN_OFF_DEFAULT);
 	ui_screen_off(screen_off);
 	fps = store_get_i32("fps", FPS_DEFAULT);

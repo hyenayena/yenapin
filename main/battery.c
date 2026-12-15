@@ -17,6 +17,8 @@
 #define AXP_CHIP_ID 0x4A
 #define REG_STATUS1 0x00   /* bit5 VBUS good, bit3 battery present */
 #define REG_STATUS2 0x01   /* bits 6:5 current: 01 charging, 10 discharging */
+#define REG_COMMON 0x10    /* bit0 soft power-off */
+#define REG_VOFF 0x24      /* bits 2:0 the PMIC's own power-off voltage, 2.6 V + n * 0.1 V */
 #define REG_CHIP_ID 0x03
 #define REG_ADC_CTRL 0x30   /* bit0 battery voltage measurement */
 #define REG_BAT_DET 0x68    /* bit0 battery detection */
@@ -32,6 +34,12 @@
 #define KEY_GPIO GPIO_NUM_3
 #define DEBOUNCE_MS 25
 #define POLL_MS 15000
+
+/* The pin stops at 5 % (or 3.3 V under load), not at the gauge's 0 %: a Li-ion cell kept off its bottom ages slower,
+ * and the PMIC's own floor (3.2 V instead of 2.6) stops even a sleeping pin draining it further. */
+#define CUTOFF_PCT 5
+#define CUTOFF_MV 3300
+#define VOFF_MV 3200
 
 static const char *TAG = "battery";
 static i2c_master_dev_handle_t dev; /* NULL without the PMIC */
@@ -151,6 +159,7 @@ void battery_sleeping(void)
 battery_est_t battery_estimate(int percent)
 {
 	battery_est_t e = {-1, -1};
+	percent = percent > CUTOFF_PCT ? percent - CUTOFF_PCT : 0;
 	if (rate[0] > 0) e.active_min = (int)((int64_t)percent * 60 * 1000 / rate[0]);
 	if (rate[1] > 0) e.sleep_min = (int)((int64_t)percent * 60 * 1000 / rate[1]);
 	return e;
@@ -184,7 +193,17 @@ bool battery_read(battery_t *b)
 	return true;
 }
 
-bool battery_empty(const battery_t *b) { return b->known && b->percent == 0 && !b->power; }
+bool battery_empty(const battery_t *b)
+{
+	return b->known && !b->power && (b->percent <= CUTOFF_PCT || (b->mv > 0 && b->mv < CUTOFF_MV));
+}
+
+void battery_power_off(void)
+{
+	if (!dev) return;
+	set_bits(REG_COMMON, 0x01);
+	vTaskDelay(pdMS_TO_TICKS(500));
+}
 
 static TaskHandle_t task;
 
@@ -254,6 +273,11 @@ void battery_init(void)
 	}
 	set_bits(REG_BAT_DET, 0x01);
 	set_bits(REG_ADC_CTRL, 0x01);
+	uint8_t voff;
+	if (rd(REG_VOFF, &voff)) {
+		uint8_t want = (uint8_t)((voff & 0xF8) | ((VOFF_MV - 2600) / 100));
+		if (want != voff) i2c_master_transmit(dev, (uint8_t[]){REG_VOFF, want}, 2, 100);
+	}
 	/* The key is read on GPIO3: the PMIC's key interrupts stay off (older firmware turned the short press on, and the
 	 * PMIC keeps it across restarts). A long press still powers the board off in the PMIC itself. */
 	clear_bits(REG_INTEN2, PKEY_IRQS);

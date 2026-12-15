@@ -47,8 +47,11 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - Keys: the top one (PWR, the AXP2101's power key, which the board also brings to GPIO3, high while pressed) wakes
   the pin and toggles the home; a long press powers the board off in the PMIC. The lower one (BOOT, GPIO0) has no
   function yet. GPIO3 is watched through its interrupt, not polled, and wakes the pin from deep sleep (ext0).
-- Empty battery: at 0 % without USB power the pin does not run on: it shows a small dim face and an empty battery for
-  a moment and sleeps; every press of the top key shows them again, until it is plugged in.
+- Empty battery: the pin stops at 5 % (or 3.3 V under load) without USB power, not at the gauge's 0 %, so the cell is
+  kept off its bottom: it shows a small dim sad face and the battery with its percent for a moment, then the AXP2101
+  cuts the power (nothing drains the cell, not even deep sleep); a press of the top key powers it on and shows them
+  again, until it is plugged in. The PMIC's own power-off voltage is raised from 2.6 V to 3.2 V, so a pin left asleep
+  for days stops there too. The battery page's estimates count only what is left above the cutoff.
 
 ## First start
 1. Choose your Wi-Fi and type its password.
@@ -76,7 +79,7 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 - `main/eyes.c` the eyes: emotions (`main/eyes/*.json` built in), springs, blinks, each eye's geometry; `main/eyes_draw.c` paints an eye
 - `main/ota.c` the update; `main/store.c` NVS
 - `main/plog.c` the log: catches ESP_LOG output, keeps it in RTC memory, then in a flash ring registered at start past `ota_1` (not in `partitions.csv`: OTA never rewrites the partition table), and hands out the parts for a transfer
-- `main/power.c` starts the panel and the touch (keeping their handles) and puts the pin into deep sleep
+- `main/power.c` starts the panel and the touch (keeping their handles) and puts the pin into deep sleep or powers it off
 
 Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is read every 15 s while awake (`main/battery.c`): the chat screen
 shows a battery with the percent inside, filled to the level, and a bolt while USB power is in; the menu adds a line.

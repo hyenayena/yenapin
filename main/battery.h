@@ -9,7 +9,7 @@ typedef struct {
 	int mv;        /* its voltage (0 unread): shown in debug mode, to check the gauge */
 } battery_t;
 
-/* How long the battery lasts from its percent now: at first from its 500 mAh and what the board draws, then at the
+/* How long the battery lasts from its percent now, down to the cutoff: at first from its 500 mAh and what the board draws, then at the
  * rates this pin measures itself (the percent it loses awake and asleep, over time, away from USB power). */
 typedef struct {
 	int active_min; /* awake (the screen on, Wi-Fi, yena) */
@@ -26,8 +26,11 @@ void battery_init(void);
 void battery_start(void);
 /* Reads the PMIC now; false without it. */
 bool battery_read(battery_t *b);
-/* At 0 % and not on USB power: the pin does not run any further on the battery. */
+/* At the cutoff (5 % or 3.3 V) and not on USB power: the pin does not run any further on the battery. */
 bool battery_empty(const battery_t *b);
+/* Cuts the board's power in the PMIC: nothing drains the cell, only the top key turns it on again. Returns only
+ * without the PMIC (or if it did not take it). */
+void battery_power_off(void);
 
 /* EV_BATTERY's i to a battery_t and back. */
 int battery_pack(const battery_t *b);

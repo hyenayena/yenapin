@@ -175,9 +175,9 @@ lv_display_t *power_display_start(void)
 	return disp;
 }
 
-void power_sleep(void)
+/* Wi-Fi off, the panel and the touch asleep, the key let go: what both sleep and power-off begin with. */
+static void quiet(void)
 {
-	ESP_LOGI(TAG, "deep sleep until the button");
 	battery_sleeping();
 	esp_wifi_disconnect();
 	esp_wifi_stop();
@@ -194,9 +194,30 @@ void power_sleep(void)
 	/* A press still held would wake the pin at once. */
 	while (gpio_get_level(WAKE_GPIO) == 1) vTaskDelay(pdMS_TO_TICKS(20));
 	vTaskDelay(pdMS_TO_TICKS(30));
+}
+
+static void deep_sleep(void)
+{
 	rtc_gpio_pulldown_en(WAKE_GPIO);
 	rtc_gpio_pullup_dis(WAKE_GPIO);
 	esp_sleep_enable_ext0_wakeup(WAKE_GPIO, 1);
 	plog_flush();
 	esp_deep_sleep_start();
+}
+
+void power_sleep(void)
+{
+	ESP_LOGI(TAG, "deep sleep until the button");
+	quiet();
+	deep_sleep();
+}
+
+void power_off(void)
+{
+	ESP_LOGW(TAG, "power off until the button");
+	quiet();
+	plog_flush();
+	battery_power_off();
+	ESP_LOGE(TAG, "the PMIC did not power off: deep sleep");
+	deep_sleep();
 }
