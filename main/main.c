@@ -9,6 +9,7 @@
 #include "esp_log.h"
 #include "esp_system.h"
 #include "esp_sleep.h"
+#include "esp_wifi.h"
 #include "cJSON.h"
 #include "lvgl.h"
 #include "app.h"
@@ -66,6 +67,9 @@ static bool have_net = false; /* a network is remembered: Wi-Fi keeps looking fo
 static bool sleep_wanted = false; /* the screen went dark; the pin sleeps as soon as nothing keeps it up */
 
 #define EMPTY_SHOW_MS 2500
+#define OTA_FAIL_SHOW_MS 4000
+/* An update downloads: the pin takes no input and runs nothing else; it ends in a restart, failed or not. */
+static bool updating = false;
 
 char *app_strdup(const char *s)
 {
@@ -495,6 +499,22 @@ static void on_menu(menu_item_t item)
 	}
 }
 
+/* Everything that would compete with the download stops: the link to yena (its TLS session), its retries, Wi-Fi's
+ * power saving; the UI drops the eyes, the props and the input (ui_ota). Nothing of it is brought back: the update
+ * ends in a restart either way. */
+static void start_update(const char *url)
+{
+	updating = true;
+	screen = S_OTA;
+	esp_timer_stop(retry_timer);
+	link_stop();
+	online = false;
+	drop_all_asks();
+	esp_wifi_set_ps(WIFI_PS_NONE);
+	ui_ota(0);
+	ota_start(url, update.size, update.sha);
+}
+
 static void on_confirm(confirm_t what)
 {
 	switch (what) {
@@ -514,16 +534,33 @@ static void on_confirm(confirm_t what)
 		if (!update.ver[0]) break;
 		char url[300];
 		snprintf(url, sizeof(url), "%s%s", server, update.url);
-		screen = S_OTA;
-		ui_ota(0, "Downloading");
-		ota_start(url, update.size, update.sha);
+		start_update(url);
 		break;
 	}
 	}
 }
 
+/* While updating only the download's own events (and the battery, which may still cut the power) are handled. */
+static bool update_drops(app_event_t *ev)
+{
+	if (!updating) return false;
+	switch (ev->type) {
+	case EV_OTA_PROGRESS:
+	case EV_OTA_FAIL:
+	case EV_BATTERY:
+		return false;
+	case EV_LINK_MSG:
+		cJSON_Delete(ev->data);
+		return true;
+	default:
+		free(ev->data);
+		return true;
+	}
+}
+
 static void handle(app_event_t *ev)
 {
+	if (update_drops(ev)) return;
 	switch (ev->type) {
 	case EV_UI_WIFI_PICK: {
 		const char *ssid = ev->data;
@@ -656,7 +693,7 @@ static void handle(app_event_t *ev)
 		break;
 	case EV_OTA_PROGRESS:
 		screen = S_OTA;
-		ui_ota(ev->i, ev->i >= 100 ? "Restarting" : "Downloading");
+		ui_ota(ev->i);
 		break;
 	case EV_BUTTON:
 		/* The top key (PWR); the lower one (BOOT) has no function yet. */
@@ -673,8 +710,12 @@ static void handle(app_event_t *ev)
 		sleep_wanted = true;
 		break;
 	case EV_OTA_FAIL:
-		ESP_LOGI(TAG, "%s", ev->data ? ev->data : "Update failed");
-		show_main();
+		/* the reason for a moment, then a restart brings back all that the update stopped */
+		ESP_LOGW(TAG, "%s", ev->data ? ev->data : "Update failed");
+		ui_ota_fail(ev->data);
+		plog_flush();
+		vTaskDelay(pdMS_TO_TICKS(OTA_FAIL_SHOW_MS));
+		esp_restart();
 		break;
 	}
 	free(ev->data);

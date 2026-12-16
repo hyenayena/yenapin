@@ -249,12 +249,19 @@ int main(void)
 	ui_ask_tool("a1", "Bash", "ls -la", "detail"); run(500); step("ask");
 	ui_ask_close("a1"); run(500);
 	ui_confirm(CONFIRM_FORGET, "Forget?", "Forget"); run(300); swipe(233); step("confirm swipe");
-	ui_ota(10, "Downloading"); run(100); ui_ota(20, "Downloading"); run(100); ui_ota(30, "x"); run(400); shot("ota"); step("ota");
 	for (int i = 0; i < 400; i++) run(250);
 	step("100 s idle");
 	printf("home after idle: %d\n", ui_home_active());
 	tx = 200; ty = 300; run(100); tx = -1; run(500);
 	step("wake");
+	ui_ota(0); run(300); shot("ota_0");
+	for (int p = 1; p <= 55; p++) { ui_ota(p); run(30); }
+	run(400); shot("ota_55"); step("ota");
+	for (int p = 56; p < 100; p++) { ui_ota(p); run(30); }
+	run(400); shot("ota_99");
+	tx = 200; ty = 300; run(100); tx = -1; run(300); step("ota ignores touch");
+	ui_ota(100); run(2500); shot("ota_done"); step("ota done");
+	ui_ota_fail("The download was cut short"); run(300); shot("ota_fail"); step("ota fail");
 	ui_empty(4); run(300); shot("empty"); step("battery empty");
 	printf("events:"); for (int i = 0; i < nev; i++) printf(" %d/%d", evs[i].t, evs[i].i); printf("\n");
 	printf("OK\n");

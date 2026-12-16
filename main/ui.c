@@ -41,13 +41,13 @@ static bool leaving = false; /* the character is on its way out; the screen goes
 static bool lit = false; /* the first frame is on the panel: until then it stays dark (no flash of what it held) */
 
 static lv_obj_t *chat_scr, *chat_list, *chat_live, *chat_act, *chat_title, *chat_dot, *chat_ring, *chat_stop;
-static lv_obj_t *ota_arc, *ota_label;
 static lv_obj_t *kb_scr;
 static eyes_layout_t screen_eyes = EYES_TOP;
 static lv_style_t st_anim;
 
 static lv_obj_t *home_obj; /* the home: big eyes over everything, until the button */
 static bool home;
+static bool ota_on; /* an update runs: no input, nothing else drawn (ui_ota) */
 static eyes_layout_t want_layout(void);
 static bool waiting(void);
 
@@ -482,6 +482,7 @@ static void perf_log(void)
 static void idle_timer_cb(lv_timer_t *t)
 {
 	perf_log();
+	if (ota_on) return;
 	uint32_t idle = lv_display_get_inactive_time(NULL);
 	/* Untouched for a minute: back to the eyes, unless something waits for an answer or text is being typed. */
 	if (!home && idle > HOME_AFTER_MS && !waiting()) set_home(true);
@@ -536,6 +537,10 @@ void ui_screen_off(int sec)
 void ui_button(void)
 {
 	lock();
+	if (ota_on) {
+		unlock();
+		return;
+	}
 	if (dimmed || leaving) {
 		/* The first press wakes a dark screen (or calls the character back on its way out). */
 		lv_display_trigger_activity(NULL);
@@ -1171,34 +1176,217 @@ void ui_confirm(confirm_t what, const char *question, const char *yes)
 	unlock();
 }
 
-/* ---------- OTA ---------- */
+/* ---------- OTA: a slice of pizza eaten bite by bite ----------
+ * The slice is a sector from its tip (cheese, crust, pepperoni), drawn with arcs and circles only; the bites are black
+ * circles with tooth marks on their rim, from the tip to the crust, one per OTA_BITES of the download, the newest
+ * growing in. The object is the slice's box, redrawn only when a bite comes or grows. At 100 % the last bite takes the
+ * crust and the screen fades to dark; ota.c restarts the pin after that. */
+#define OTA_BITES 10
+#define OTA_BITE_MS 260
+#define OTA_LAST_BITE_MS 400
+#define OTA_FADE_MS 1400
+#define SL_R 230    /* from the tip to the crust's edge */
+#define SL_HALF 30  /* degrees each side of straight up */
+#define SL_CRUST 26
+#define SL_W (SL_R + 8) /* 2 * SL_R * sin(SL_HALF) and a margin */
+#define SL_H (SL_R + 8)
+#define SL_TOOTH 5
 
-void ui_ota(int pct, const char *text)
+static lv_obj_t *ota_scr, *ota_slice;
+static int ota_bites = -1;
+static int32_t ota_grow = 256; /* the newest bite, 0..256 */
+
+static void ota_circle(lv_layer_t *layer, int32_t x, int32_t y, int32_t r, uint32_t color, uint32_t border)
+{
+	lv_draw_rect_dsc_t d;
+	lv_draw_rect_dsc_init(&d);
+	d.radius = LV_RADIUS_CIRCLE;
+	d.bg_color = lv_color_hex(color);
+	d.bg_opa = LV_OPA_COVER;
+	if (border != color) {
+		d.border_color = lv_color_hex(border);
+		d.border_width = 3;
+		d.border_opa = LV_OPA_COVER;
+	}
+	lv_area_t a = {x - r, y - r, x + r, y + r};
+	lv_draw_rect(layer, &d, &a);
+}
+
+static void ota_arc_part(lv_layer_t *layer, int32_t x, int32_t y, int32_t r, int32_t w, int32_t a0, int32_t a1,
+		uint32_t color, bool rounded)
+{
+	lv_draw_arc_dsc_t d;
+	lv_draw_arc_dsc_init(&d);
+	d.center.x = x;
+	d.center.y = y;
+	d.radius = (uint16_t)r;
+	d.width = w;
+	d.start_angle = a0;
+	d.end_angle = a1;
+	d.color = lv_color_hex(color);
+	d.opa = LV_OPA_COVER;
+	d.rounded = rounded;
+	lv_draw_arc(layer, &d);
+}
+
+/* A point d from the tip, deg degrees off straight up (to the right when positive). */
+static void ota_polar(int32_t tx, int32_t ty, float d, float deg, int32_t *x, int32_t *y)
+{
+	float a = deg * (float)M_PI / 180;
+	*x = tx + (int32_t)lroundf(d * sinf(a));
+	*y = ty - (int32_t)lroundf(d * cosf(a));
+}
+
+/* Bite k: d from the tip, to one side and the other in turn, as wide as the slice there and a half more, so that it
+ * and the eaten part under it cover the slice's whole width. */
+static void ota_bite(int k, int32_t tx, int32_t ty, int32_t *x, int32_t *y, int32_t *r)
+{
+	float d = (k + 0.7f) * SL_R / OTA_BITES;
+	float w = 2 * d * sinf(SL_HALF * (float)M_PI / 180);
+	*x = tx + (int32_t)lroundf((k % 2 ? 1 : -1) * w / 4);
+	*y = ty - (int32_t)lroundf(d);
+	*r = (int32_t)lroundf(w * 0.75f) + 4;
+}
+
+static void ota_draw(lv_event_t *e)
+{
+	if (ota_bites >= OTA_BITES && ota_grow >= 256) return;
+	lv_layer_t *layer = lv_event_get_layer(e);
+	lv_area_t c;
+	lv_obj_get_coords(lv_event_get_target_obj(e), &c);
+	const int32_t tx = c.x1 + SL_W / 2, ty = c.y2 - 4;
+	const int32_t a0 = 270 - SL_HALF, a1 = 270 + SL_HALF;
+	ota_arc_part(layer, tx, ty, SL_R - SL_CRUST + 4, SL_R - SL_CRUST + 4, a0, a1, 0xFFD54A, false);
+	ota_arc_part(layer, tx, ty, SL_R - SL_CRUST + 6, 5, a0 + 2, a1 - 2, 0xE8B020, true);
+	ota_arc_part(layer, tx, ty, SL_R, SL_CRUST, a0, a1, 0xE8A54B, true);
+	ota_arc_part(layer, tx, ty, SL_R - 8, 5, a0 + 4, a1 - 4, 0xFFE0A8, true);
+	static const float pep[][3] = {{62, -4, 13}, {112, 12, 16}, {120, -14, 15}, {168, 2, 17}, {172, -20, 13}, {160, 20, 12}};
+	for (size_t i = 0; i < sizeof(pep) / sizeof(pep[0]); i++) {
+		int32_t x, y;
+		ota_polar(tx, ty, pep[i][0], pep[i][1], &x, &y);
+		ota_circle(layer, x, y, (int32_t)pep[i][2], 0xD8332A, 0xA82018);
+	}
+	/* the bites, in the screen's black */
+	int n = ota_bites < OTA_BITES ? ota_bites : OTA_BITES;
+	int32_t eaten_y = LV_COORD_MAX;
+	for (int k = 0; k < n; k++) {
+		int32_t x, y, r;
+		ota_bite(k, tx, ty, &x, &y, &r);
+		bool newest = k == n - 1;
+		if (newest) r = r * ota_grow / 256;
+		else eaten_y = y;
+		if (newest && ota_grow >= 256) eaten_y = y;
+		if (r <= 0) continue;
+		ota_circle(layer, x, y, r, C_BG, C_BG);
+		for (int t = 0; t < SL_TOOTH; t++) {
+			float a = (200 + t * 140.0f / (SL_TOOTH - 1)) * (float)M_PI / 180;
+			int32_t tr = LV_MAX(r / 8, 3);
+			ota_circle(layer, x + (int32_t)lroundf(r * cosf(a)), y + (int32_t)lroundf(r * sinf(a)), tr, C_BG, C_BG);
+		}
+	}
+	if (eaten_y != LV_COORD_MAX) {
+		lv_draw_rect_dsc_t d;
+		lv_draw_rect_dsc_init(&d);
+		d.bg_color = lv_color_hex(C_BG);
+		d.bg_opa = LV_OPA_COVER;
+		lv_area_t a = {c.x1, eaten_y, c.x2, c.y2};
+		lv_draw_rect(layer, &d, &a);
+	}
+}
+
+static void ota_grow_cb(void *o, int32_t v)
+{
+	ota_grow = v;
+	lv_obj_invalidate(o);
+}
+
+static void ota_fade_cb(void *o, int32_t v)
+{
+	(void)o;
+	bsp_display_brightness_set(v);
+}
+
+/* Nothing else is drawn or taken in from here on: the eyes and the props stop, touch and the button are off, the
+ * screen stays lit; the update ends in a restart. */
+static void ota_enter(void)
+{
+	ota_on = true;
+	for (lv_indev_t *in = lv_indev_get_next(NULL); in; in = lv_indev_get_next(in)) lv_indev_enable(in, false);
+	if (confirm_obj) {
+		lv_obj_delete_async(confirm_obj);
+		confirm_obj = NULL;
+	}
+	if (wifi_pulse) {
+		lv_timer_delete(wifi_pulse);
+		wifi_pulse = NULL;
+	}
+	set_home(false);
+	eyes_hide();
+	eyes_pause(true);
+	prop_hold(true);
+	dimmed = false;
+	leaving = false;
+	apply_brightness();
+	ota_scr = new_screen();
+	ota_slice = lv_obj_create(ota_scr);
+	lv_obj_remove_style_all(ota_slice);
+	lv_obj_set_size(ota_slice, SL_W, SL_H);
+	lv_obj_align(ota_slice, LV_ALIGN_CENTER, 0, SL_R / 3 - 20);
+	lv_obj_remove_flag(ota_slice, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_event_cb(ota_slice, ota_draw, LV_EVENT_DRAW_MAIN, NULL);
+	load(ota_scr, EYES_CENTER);
+}
+
+void ui_ota(int pct)
 {
 	lock();
-	if (!ota_arc || lv_obj_get_screen(ota_arc) != lv_screen_active()) {
-		lv_obj_t *s = new_screen();
-		ota_arc = lv_arc_create(s);
-		lv_obj_set_size(ota_arc, 300, 300);
-		lv_obj_center(ota_arc);
-		lv_arc_set_rotation(ota_arc, 270);
-		lv_arc_set_bg_angles(ota_arc, 0, 360);
-		lv_arc_set_range(ota_arc, 0, 100);
-		lv_obj_remove_style(ota_arc, NULL, LV_PART_KNOB);
-		lv_obj_remove_flag(ota_arc, LV_OBJ_FLAG_CLICKABLE);
-		lv_obj_set_style_arc_color(ota_arc, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
-		lv_obj_set_style_arc_color(ota_arc, lv_color_hex(C_FAINT), 0);
-		lv_obj_set_style_arc_width(ota_arc, 14, LV_PART_INDICATOR);
-		lv_obj_set_style_arc_width(ota_arc, 14, 0);
-		ota_label = label(s, "", f_title, C_TEXT, 0);
-		lv_obj_align(ota_label, LV_ALIGN_CENTER, 0, 70);
-		lv_obj_t *t = label(s, "", f_small, C_DIM, 200);
-		lv_obj_align(t, LV_ALIGN_CENTER, 0, 104);
-		load(s, EYES_CENTER);
+	if (!ota_on) ota_enter();
+	int bites = LV_CLAMP(0, pct, 100) * OTA_BITES / 100;
+	if (bites > ota_bites) {
+		bool first = ota_bites < 0;
+		ota_bites = bites;
+		if (!first && bites > 0) {
+			bool last = bites >= OTA_BITES;
+			lv_anim_t a;
+			lv_anim_init(&a);
+			lv_anim_set_var(&a, ota_slice);
+			lv_anim_set_exec_cb(&a, ota_grow_cb);
+			lv_anim_set_values(&a, 0, 256);
+			lv_anim_set_duration(&a, last ? OTA_LAST_BITE_MS : OTA_BITE_MS);
+			lv_anim_set_path_cb(&a, lv_anim_path_ease_out);
+			lv_anim_start(&a);
+			if (last) {
+				lv_anim_t f;
+				lv_anim_init(&f);
+				lv_anim_set_var(&f, ota_scr);
+				lv_anim_set_exec_cb(&f, ota_fade_cb);
+				lv_anim_set_values(&f, dimmed || !lit ? 0 : bright, 0);
+				lv_anim_set_delay(&f, OTA_LAST_BITE_MS);
+				lv_anim_set_duration(&f, OTA_FADE_MS);
+				lv_anim_set_path_cb(&f, lv_anim_path_ease_in_out);
+				lv_anim_start(&f);
+			}
+		} else {
+			ota_grow = 256;
+			lv_obj_invalidate(ota_slice);
+		}
 	}
-	lv_arc_set_value(ota_arc, pct);
-	lv_label_set_text_fmt(ota_label, "%d%%", pct);
-	lv_label_set_text(lv_obj_get_child(lv_obj_get_screen(ota_arc), 2), text ? text : "");
+	unlock();
+}
+
+void ui_ota_fail(const char *why)
+{
+	lock();
+	if (!ota_on) ota_enter();
+	lv_anim_delete(ota_scr, NULL);
+	apply_brightness();
+	lv_obj_add_flag(ota_slice, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_t *t = label(ota_scr, "Update failed", f_title, C_TEXT, 360);
+	lv_obj_align(t, LV_ALIGN_CENTER, 0, -40);
+	lv_obj_t *w = label(ota_scr, why ? why : "", f_small, C_DIM, 340);
+	lv_obj_align(w, LV_ALIGN_CENTER, 0, 20);
+	lv_obj_t *r = label(ota_scr, "Restarting", f_small, C_DIM, 0);
+	lv_obj_align(r, LV_ALIGN_CENTER, 0, 80);
 	unlock();
 }
 
@@ -1497,7 +1685,7 @@ static eyes_layout_t want_layout(void)
 static bool waiting(void)
 {
 	lv_obj_t *act = lv_screen_active();
-	return ask.id[0] || confirm_obj || act == kb_scr || (ota_arc && lv_obj_get_screen(ota_arc) == act);
+	return ask.id[0] || confirm_obj || act == kb_scr || ota_on;
 }
 
 static void ask_destroy(void)
@@ -1766,7 +1954,7 @@ static lv_obj_t *swipe_target(void)
 	if (home || ask.id[0]) return NULL;
 	if (confirm_obj) return confirm_obj;
 	lv_obj_t *a = lv_screen_active();
-	if (a == chat_scr || (ota_arc && lv_obj_get_screen(ota_arc) == a)) return NULL;
+	if (a == chat_scr || ota_on) return NULL;
 	return a;
 }
 

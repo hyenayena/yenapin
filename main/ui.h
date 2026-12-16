@@ -87,7 +87,11 @@ bool ui_eyes_play(const char *name);
 bool ui_eyes_define(const cJSON *json);
 void ui_eyes_keep(const cJSON *names);
 void ui_confirm(confirm_t what, const char *question, const char *yes);
-void ui_ota(int pct, const char *text);
+/* The update: a slice of pizza eaten as the download goes (pct 0..100); at 100 the crust goes and the screen fades to
+ * dark. The first call stops the eyes, the props and all input for good: the update ends in a restart. */
+void ui_ota(int pct);
+/* The update failed: the reason over the slice's place until the restart. */
+void ui_ota_fail(const char *why);
 
 void ui_chat_show(void);
 bool ui_chat_visible(void);

@@ -14,8 +14,8 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - Asks: a tool permission is a card with Allow and Deny; a question shows its options as buttons (multi-select with Done), Other for your own answer, Dismiss.
 - Logs: every ESP_LOG line is kept in a 1 MiB ring in flash (it outlives sleep, resets and power loss) until yena has taken it; the pin tells yena how many lines wait when it connects and asks for a transfer when the ring is three quarters full (PROTOCOL.md, Logs).
 - Debug mode (Settings → Debug mode, or `pin debug on|off` in yena, applied at the next connection): an FPS counter on screen and `jank`/`perf` lines in the log.
-- Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena.
-- Eyes: two eyes live above every screen (small over the keyboard and asks, big during an update). Emotions come from
+- Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena. Once confirmed, the update has the pin to itself: touch and the button are off, the eyes and props stop, the connection to yena closes, asks are dropped and Wi-Fi power saving is off. A slice of pizza on screen is bitten from the tip to the crust as the download goes, the crust goes last, the screen fades to dark and the pin restarts on its eyes. A failed update shows the reason and restarts the pin too.
+- Eyes: two eyes live above every screen (small over the keyboard and asks). Emotions come from
   yena (edited on its `/pin/eyes` page, up to 64) and four are built in; Settings → Emotions plays one and keeps it.
 - Cartoon eyes: an emotion has up to three animations (`loop`/`keys`, then `more`), played in a random order one
   loop at a time. Besides the shape a pose can move the pair (`x`, `y`), make one eye bigger (`asym`), wink (`wink`,
@@ -42,8 +42,8 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   from (also at power on); a touch while it is leaving calls it back.
 - Sleep: once the screen is dark the pin sleeps deeply: Wi-Fi and the connection to yena are off, the panel and the
   touch are in their sleep modes, nothing is polled; only the top key (PWR) wakes it. It then starts again on its
-  eyes and joins Wi-Fi and yena in the background (the chat comes back with `sync`). A running or unconfirmed update
-  and a shown pairing code keep it up, dark, until they end. While awake the connection is pinged once a minute.
+  eyes and joins Wi-Fi and yena in the background (the chat comes back with `sync`). A running update keeps the screen lit;
+  an unconfirmed update and a shown pairing code keep it up, dark, until they end. While awake the connection is pinged once a minute.
 - Keys: the top one (PWR, the AXP2101's power key, which the board also brings to GPIO3, high while pressed) wakes
   the pin and toggles the home; a long press powers the board off in the PMIC. The lower one (BOOT, GPIO0) has no
   function yet. GPIO3 is watched through its interrupt, not polled, and wakes the pin from deep sleep (ext0).
@@ -73,7 +73,7 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 
 ## Layout
 - `main/main.c` the app task: one queue of events from the UI, Wi-Fi, the link and OTA, and the screen state machine
-- `main/ui.c` LVGL screens: status, Wi-Fi list, keyboard, pairing, chat, settings, asks, update progress
+- `main/ui.c` LVGL screens: status, Wi-Fi list, keyboard, pairing, chat, settings, asks, the update's pizza
 - `main/wifi.c` scan, join, remembered networks, reconnects
 - `main/link.c` the WebSocket to yena, pairing and the sealed session; `main/proto.c` the cryptography
 - `main/eyes.c` the eyes: emotions (`main/eyes/*.json` built in), springs, blinks, each eye's geometry; `main/eyes_draw.c` paints an eye

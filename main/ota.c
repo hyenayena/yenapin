@@ -13,6 +13,8 @@
 #include "ota.h"
 
 static const char *TAG = "ota";
+/* the last bite takes the crust and the screen fades to dark (ui_ota: OTA_LAST_BITE_MS + OTA_FADE_MS) */
+#define RESTART_AFTER_MS 2200
 
 typedef struct {
 	char *url;
@@ -110,13 +112,17 @@ static void ota_task(void *arg)
 	if (esp_ota_set_boot_partition(slot) != ESP_OK) fail(job, "Could not select the new image");
 	ESP_LOGI(TAG, "update written, rebooting");
 	app_post(EV_OTA_PROGRESS, 100, NULL);
-	vTaskDelay(pdMS_TO_TICKS(800));
+	vTaskDelay(pdMS_TO_TICKS(RESTART_AFTER_MS));
 	esp_restart();
 }
 
 void ota_start(const char *url, size_t size, const char *sha256_hex)
 {
-	if (busy || !url || size == 0) return;
+	if (busy) return;
+	if (!url || size == 0) {
+		app_post(EV_OTA_FAIL, 0, app_strdup("Nothing to download"));
+		return;
+	}
 	job_t *job = calloc(1, sizeof(job_t));
 	if (!job) return;
 	size_t bin_len = 0;
