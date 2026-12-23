@@ -196,28 +196,51 @@ static void quiet(void)
 	vTaskDelay(pdMS_TO_TICKS(30));
 }
 
-static void deep_sleep(void)
+/* On USB power the pin sleeps deeply instead of cutting its power (it may be charging, and the PMIC would not start it
+ * again on its own): it looks every so often whether it was unplugged, to cut the power then. */
+#define UNPLUGGED_CHECK_US (10LL * 60 * 1000000)
+
+static void deep_sleep(bool on_usb)
 {
 	rtc_gpio_pulldown_en(WAKE_GPIO);
 	rtc_gpio_pullup_dis(WAKE_GPIO);
 	esp_sleep_enable_ext0_wakeup(WAKE_GPIO, 1);
-	plog_flush();
+	if (on_usb) esp_sleep_enable_timer_wakeup(UNPLUGGED_CHECK_US);
 	esp_deep_sleep_start();
 }
 
 void power_sleep(void)
 {
+	battery_t b;
+	bool cell = battery_read(&b) && b.known;
+	if (cell && !b.power) power_off();
 	ESP_LOGI(TAG, "deep sleep until the button");
 	quiet();
-	deep_sleep();
+	plog_flush();
+	deep_sleep(cell);
 }
 
 void power_off(void)
 {
-	ESP_LOGW(TAG, "power off until the button");
+	ESP_LOGI(TAG, "power off until the button");
 	quiet();
 	plog_flush();
 	battery_power_off();
 	ESP_LOGE(TAG, "the PMIC did not power off: deep sleep");
-	deep_sleep();
+	plog_flush();
+	deep_sleep(false);
+}
+
+void power_woken(void)
+{
+	if (!(esp_sleep_get_wakeup_causes() & BIT(ESP_SLEEP_WAKEUP_TIMER))) return;
+	const gpio_config_t io = {.pin_bit_mask = 1ULL << WAKE_GPIO, .mode = GPIO_MODE_INPUT, .pull_down_en = GPIO_PULLDOWN_ENABLE};
+	gpio_config(&io);
+	if (gpio_get_level(WAKE_GPIO) == 1) return; /* pressed just now: a start like any other */
+	battery_t b;
+	if (battery_read(&b) && b.known && !b.power) {
+		battery_power_off();
+		deep_sleep(false); /* it did not take it */
+	}
+	deep_sleep(true);
 }

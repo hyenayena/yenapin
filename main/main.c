@@ -246,8 +246,8 @@ static void connect_server(void)
 
 /* ---------- sleep ---------- */
 
-/* Idle: nothing is kept running. No Wi-Fi, no connection to yena, the panel and the touch asleep; only the top button
- * (PWR) wakes the pin, which then starts again and joins Wi-Fi and yena in the background behind its eyes. */
+/* Idle: nothing is kept running. On the battery the whole board is off, on USB power it sleeps deeply (power.c); only the
+ * top button (PWR) wakes the pin, which then starts again and joins Wi-Fi and yena in the background behind its eyes. */
 static void maybe_sleep(void)
 {
 	if (!ui_dark()) {
@@ -742,11 +742,12 @@ void app_main(void)
 	vTaskPrioritySet(NULL, 6);
 	queue = xQueueCreate(QUEUE_LEN, sizeof(app_event_t));
 	store_init();
+	battery_init();
+	power_woken(); /* before the log: a look every few minutes writes nothing to flash */
 	plog_init();
 	ESP_ERROR_CHECK(esp_event_loop_create_default());
 	if (!proto_init()) ESP_LOGE(TAG, "libsodium init failed");
 	brightness = store_get_i32("bright", 80);
-	battery_init();
 	battery_t bat;
 	bool empty = battery_read(&bat) && battery_empty(&bat);
 	store_get_str("server", server, sizeof(server));

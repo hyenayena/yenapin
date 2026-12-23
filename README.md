@@ -44,18 +44,21 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   out past the edge of the screen, bobbing with its steps, and the screen goes dark (AMOLED burn-in). A touch, the
   button or an ask wakes the screen and it walks back in from the other side, settles and looks back where it came
   from (also at power on); a touch while it is leaving calls it back.
-- Sleep: once the screen is dark the pin sleeps deeply: Wi-Fi and the connection to yena are off, the panel and the
-  touch are in their sleep modes, nothing is polled; only the top key (PWR) wakes it. It then starts again on its
-  eyes and joins Wi-Fi and yena in the background (the chat comes back with `sync`). A running update keeps the screen lit;
+- Sleep: once the screen is dark the pin only waits for the top key (PWR). On the battery the AXP2101 cuts the power of the
+  whole board: only the PMIC itself still draws (40 uA typical by its datasheet; in deep sleep the board could not go
+  under about 330 uA, which the 10 kOhm pull-up at the key's transistor takes alone). On USB power it sleeps deeply (Wi-Fi off,
+  the panel and the touch in their sleep modes) and looks every 10 minutes whether it was unplugged, to cut the power
+  then. Either way a press starts it again on its eyes and it joins Wi-Fi and yena in the background (the chat comes
+  back with `sync`). A running update keeps the screen lit;
   an unconfirmed update and a shown pairing code keep it up, dark, until they end. While awake the connection is pinged once a minute.
 - Keys: the top one (PWR, the AXP2101's power key, which the board also brings to GPIO3, high while pressed) wakes
-  the pin and toggles the home; a long press powers the board off in the PMIC. The lower one (BOOT, GPIO0) has no
+  the pin (a press of 128 ms or longer when its power is cut) and toggles the home; a long press powers the board off in the PMIC. The lower one (BOOT, GPIO0) has no
   function yet. GPIO3 is watched through its interrupt, not polled, and wakes the pin from deep sleep (ext0).
 - Empty battery: the pin stops at 5 % (or 3.3 V under load) without USB power, not at the gauge's 0 %, so the cell is
   kept off its bottom: it shows a small dim sad face and the battery with its percent for a moment, then the AXP2101
-  cuts the power (nothing drains the cell, not even deep sleep); a press of the top key powers it on and shows them
-  again, until it is plugged in. The PMIC's own power-off voltage is raised from 2.6 V to 3.2 V, so a pin left asleep
-  for days stops there too. The battery page's estimates count only what is left above the cutoff.
+  cuts the power (as when it waits for the key); a press of the top key powers it on and shows them
+  again, until it is plugged in. The PMIC's own power-off voltage is raised from 2.6 V to 3.2 V, so a pin that
+  never gets to it stops there too. The battery page's estimates count only what is left above the cutoff.
 
 ## First start
 1. Choose your Wi-Fi and type its password.

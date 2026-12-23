@@ -2463,6 +2463,7 @@ static void fmt_time(char *buf, size_t n, int min)
 	if (min < 60) snprintf(buf, n, "%d min", LV_MAX(min, 1));
 	else if (min < 10 * 60) snprintf(buf, n, "%d h %d min", min / 60, min % 60);
 	else if (min < 48 * 60) snprintf(buf, n, "%d h", (min + 30) / 60);
+	else if (min >= 10 * 24 * 60) snprintf(buf, n, "%d d", min / (24 * 60));
 	else snprintf(buf, n, "%d d %d h", min / (24 * 60), (min % (24 * 60) + 30) / 60);
 }
 

@@ -9,14 +9,14 @@ typedef struct {
 	int mv;        /* its voltage (0 unread): shown in debug mode, to check the gauge */
 } battery_t;
 
-/* How long the battery lasts from its percent now, down to the cutoff: at first from its 500 mAh and what the board draws, then at the
- * rates this pin measures itself (the percent it loses awake and asleep, over time, away from USB power). */
+/* How long the battery lasts from its percent now, down to the cutoff: at first from its 500 mAh and what the board draws, awake
+ * then at the rate this pin measures itself (the percent it loses over time, away from USB power). */
 typedef struct {
 	int active_min; /* awake (the screen on, Wi-Fi, yena) */
-	int sleep_min;  /* in deep sleep */
+	int sleep_min;  /* waiting for the key, its power cut */
 } battery_est_t;
 battery_est_t battery_estimate(int percent);
-/* Just before deep sleep: what was spent awake is counted, and the sleep's own count starts. */
+/* Just before sleep: what was spent awake is counted and kept. */
 void battery_sleeping(void);
 
 /* Finds the AXP2101 on the board's I2C bus (before the display: battery_read works from here on). */
