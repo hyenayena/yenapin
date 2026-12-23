@@ -18,6 +18,8 @@ void link_init(void);
 void link_start(const char *server);
 void link_stop(void);
 bool link_online(void);
+/* How far the link is: 0 stopped, 1 looking for yena, 2 yena answers, 3 the keys agreed, 4 online. */
+int link_step(void);
 /* Encrypts and sends one message; false when offline. Does not take ownership. */
 bool link_send(const cJSON *msg);
 bool link_paired(void);

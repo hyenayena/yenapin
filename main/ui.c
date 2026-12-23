@@ -232,15 +232,15 @@ static void apply_brightness(void) { bsp_display_brightness_set(dimmed || !lit ?
 
 /* ---------- the home: only the eyes ---------- */
 
-/* The home's pages, one under the other: the eyes, Wi-Fi (a big logo; a tap opens the networks), the settings (a gear;
- * a tap opens them). A swipe up or down moves them all, the eyes with the page. pan: 0 on the eyes, -SCR * i on
+/* The home's pages, one under the other: the eyes, Wi-Fi (a big logo; a tap opens the networks), the link to yena (a
+ * paw; a tap opens the server's address), the battery, the settings (a gear; a tap opens them), the updates. A swipe up or down moves them all, the eyes with the page. pan: 0 on the eyes, -SCR * i on
  * page i. */
-#define PAGES 5 /* the eyes, Wi-Fi, the battery, the settings, the updates */
+#define PAGES 6 /* the eyes, Wi-Fi, yena, the battery, the settings, the updates */
 static lv_obj_t *wifi_page, *wifi_name, *bat_page, *set_page;
-static lv_obj_t *upd_page;
+static lv_obj_t *upd_page, *yena_page, *yena_text;
 static void box_reset(void);
 static void bat_page_update(void);
-static lv_timer_t *wifi_pulse;
+static lv_timer_t *wifi_pulse, *yena_pulse;
 static int wifi_st = -1, wifi_step;
 static int pan;
 
@@ -264,9 +264,10 @@ static void set_pan(int v)
 {
 	pan = v;
 	if (wifi_page) lv_obj_set_style_translate_y(wifi_page, SCR + v, 0);
-	if (bat_page) lv_obj_set_style_translate_y(bat_page, 2 * SCR + v, 0);
-	if (set_page) lv_obj_set_style_translate_y(set_page, 3 * SCR + v, 0);
-	if (upd_page) lv_obj_set_style_translate_y(upd_page, 4 * SCR + v, 0);
+	if (yena_page) lv_obj_set_style_translate_y(yena_page, 2 * SCR + v, 0);
+	if (bat_page) lv_obj_set_style_translate_y(bat_page, 3 * SCR + v, 0);
+	if (set_page) lv_obj_set_style_translate_y(set_page, 4 * SCR + v, 0);
+	if (upd_page) lv_obj_set_style_translate_y(upd_page, 5 * SCR + v, 0);
 	eyes_pan(v);
 	/* between pages the props only move with them, and the screen keeps up with the finger whatever the frame rate */
 	bool turning = v % SCR != 0 || dragging;
@@ -1320,6 +1321,10 @@ static void ota_enter(void)
 		lv_timer_delete(wifi_pulse);
 		wifi_pulse = NULL;
 	}
+	if (yena_pulse) {
+		lv_timer_delete(yena_pulse);
+		yena_pulse = NULL;
+	}
 	set_home(false);
 	eyes_hide();
 	eyes_pause(true);
@@ -2277,6 +2282,110 @@ static void build_wifi_page(void)
 	set_pan(0);
 }
 
+/* ---------- the home's yena page ---------- */
+
+/* A chunky yellow paw, on show like the Wi-Fi logo: its pads stand out of it on both sides, so the state reads
+ * whichever way it has turned. Parts 0..4 are the paw (the palm, the toes), 5 the big pad, 6 + i the pad of toe i,
+ * from left to right. */
+static const prop_paint_t PAW_FUR = {0x3A1E00, 0xFFC233, 0xE58A10, 0x9A5006, 0xFFF6CF};
+static const prop_paint_t PAD_LIT = {0x5A1420, 0xFF7E93, 0xE0506A, 0x9C2C42, 0xFFE3E8};
+static const prop_paint_t PAD_UNLIT = {0x3A1E00, 0x6B4A22, 0x54381A, 0x3B2610, 0x8D6A3A};
+#define PAW_W 264
+#define PAW_H 252
+#define PAW_DEPTH 24
+#define PAW_BULGE 7 /* the pads stand out this far */
+#define PAW_PAD 5   /* the part of the big pad; the toes' after it */
+static prop_t *paw_prop;
+static int yena_lit = -2, yena_shown = -2;
+static bool yena_busy;
+
+static void paw_light(int lit)
+{
+	if (lit == yena_shown) return;
+	yena_shown = lit;
+	for (int i = 0; i < 5; i++) prop_paint(paw_prop, PAW_PAD + i, i <= lit ? &PAD_LIT : &PAD_UNLIT);
+}
+
+static void paw_build_prop(lv_obj_t *parent)
+{
+	/* the palm, then the toes: centre, radii, turn */
+	static const float P[5][5] = {
+		{0, 42, 68, 54, 0}, {-83, -8, 25, 33, -24}, {-33, -58, 27, 38, -8}, {33, -58, 27, 38, 8}, {83, -8, 25, 33, 24},
+	};
+	const float O = 5, PO = 3; /* outlines */
+	paw_prop = prop_create(parent, PAW_W, PAW_H, PAW_DEPTH);
+	if (!paw_prop) return;
+	prop_poly_t *sh = shapes3();
+	if (!sh) return;
+	prop_poly_t *line = &sh[0], *body = &sh[1], *glint = &sh[2];
+	for (int i = 0; i < 5; i++) {
+		const float *p = P[i], lobes = i ? 0 : 0.07f;
+		prop_oval(line, p[0], p[1], p[2] + O, p[3] + O, p[4], lobes);
+		prop_oval(body, p[0], p[1], p[2], p[3], p[4], lobes);
+		prop_add_part(paw_prop, line, body, NULL, &PAW_FUR);
+	}
+	for (int i = 0; i < 5; i++) {
+		const float *p = P[i], k = 0.64f, lobes = i ? 0 : 0.12f, rx = p[2] * k, ry = p[3] * k;
+		prop_oval(line, p[0], p[1], rx + PO, ry + PO, p[4], lobes);
+		prop_oval(body, p[0], p[1], rx, ry, p[4], lobes);
+		/* a spot towards the light (top left) */
+		prop_oval(glint, p[0] - rx * 0.3f, p[1] - ry * 0.42f, rx * 0.24f, ry * 0.16f, -25, 0);
+		int part = prop_add_part(paw_prop, line, body, glint, &PAD_UNLIT);
+		prop_part_place(paw_prop, part, 0, 0, 0, 0, PAW_BULGE);
+		prop_part_depth(paw_prop, part, PAW_DEPTH + 2 * PAW_BULGE);
+	}
+	paw_light(-1);
+}
+
+/* The pin is working on the next step: its toe blinks. */
+static void yena_pulse_cb(lv_timer_t *t)
+{
+	(void)t;
+	paw_light(yena_shown == yena_lit ? yena_lit + 1 : yena_lit);
+}
+
+static void yena_open_cb(lv_event_t *e)
+{
+	(void)e;
+	dive_into(MENU_SERVER);
+}
+
+static void build_yena_page(void)
+{
+	yena_page = lv_obj_create(home_obj);
+	lv_obj_remove_style_all(yena_page);
+	lv_obj_set_size(yena_page, SCR, SCR);
+	lv_obj_remove_flag(yena_page, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+	paw_build_prop(yena_page);
+	lv_obj_t *paw = prop_obj(paw_prop);
+	if (paw) {
+		lv_obj_align(paw, LV_ALIGN_CENTER, 0, -14);
+		lv_obj_add_event_cb(paw, yena_open_cb, LV_EVENT_CLICKED, NULL);
+	}
+	yena_text = label(yena_page, "", f_title, C_TEXT, 320);
+	lv_obj_align(yena_text, LV_ALIGN_TOP_MID, 0, 350);
+	lv_obj_t *hint = label(yena_page, "Tap for the server", f_small, C_DIM, 0);
+	lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 390);
+	set_pan(pan);
+}
+
+void ui_yena_state(int lit, bool busy, const char *text)
+{
+	lock();
+	if (yena_page && !ota_on && (lit != yena_lit || busy != yena_busy)) {
+		yena_lit = lit;
+		yena_busy = busy;
+		paw_light(lit);
+		if (busy && !yena_pulse) yena_pulse = lv_timer_create(yena_pulse_cb, 400, NULL);
+		if (!busy && yena_pulse) {
+			lv_timer_delete(yena_pulse);
+			yena_pulse = NULL;
+		}
+	}
+	if (yena_text && strcmp(lv_label_get_text(yena_text), text) != 0) lv_label_set_text(yena_text, text);
+	unlock();
+}
+
 /* ---------- the home's battery page ---------- */
 
 /* A small cartoon battery lying on its side on the left: a white plastic shell with a cap, the charge inside it as a
@@ -2952,6 +3061,7 @@ void ui_init(int brightness, bool home_first)
 	lv_obj_add_flag(home_obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_HIDDEN);
 	lv_obj_remove_flag(home_obj, LV_OBJ_FLAG_SCROLLABLE);
 	build_wifi_page();
+	build_yena_page();
 	build_battery_page();
 	build_settings_page();
 	build_update_page();

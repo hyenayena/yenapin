@@ -18,7 +18,7 @@ typedef struct {
 
 #define PROP_PTS 96     /* points of a polygon at most */
 #define PROP_CONTOURS 12 /* closed outlines of a polygon at most (a hole is one more, filled even-odd) */
-#define PROP_PARTS 8    /* parts of a prop at most */
+#define PROP_PARTS 10   /* parts of a prop at most */
 
 typedef struct {
 	int n;                  /* points */
@@ -77,6 +77,9 @@ void prop_origin(prop_t *p, float x, float y);
  * the screen), with round ends. */
 void prop_band(prop_poly_t *o, float cx, float cy, float r, float h, float a0, float a1);
 void prop_disc(prop_poly_t *o, float x, float y, float r);
+/* An oval of radii rx, ry round (cx, cy), turned by rot degrees (clockwise); lobes: how far it swells into three
+ * lobes, one of them up (0: a plain oval; about 0.1: the pad of a paw). */
+void prop_oval(prop_poly_t *o, float cx, float cy, float rx, float ry, float rot, float lobes);
 /* A cartoon gear round (cx, cy): `teeth` chunky teeth with round shoulders reaching to r_tip from the rim at r_root,
  * each about tip_frac of its pitch wide. */
 void prop_gear(prop_poly_t *o, float cx, float cy, float r_tip, float r_root, int teeth, float tip_frac);

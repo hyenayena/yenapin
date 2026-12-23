@@ -112,7 +112,18 @@ int main(void)
 	ui_wifi_state(WIFI_UI_UP, "Home network"); run(300); shot("home_wifi_up");
 	for (int k = 1; k <= 5; k++) { char nm[32]; run(700); snprintf(nm, sizeof nm, "home_wifi_up%d", k); shot(nm); }
 	ui_wifi_state(WIFI_UI_OFF, NULL); run(300); shot("home_wifi_off");
-	/* the battery page under Wi-Fi, then the settings: the gear, several moments of its turn */
+	/* the paw under Wi-Fi: every step of the link to yena, a turn of it, a tap */
+	ui_yena_state(-1, false, "No Yena server");
+	tx = 233; ty = 380; run(40);
+	for (int y = 380; y >= 160; y -= 20) { ty = y; run(20); }
+	tx = -1; run(600);
+	shot("home_yena_off");
+	for (int l = 0; l <= 3; l++) { char nm[32]; ui_yena_state(l, true, "Connecting to Yena"); run(300); snprintf(nm, sizeof nm, "home_yena_%d", l); shot(nm); }
+	run(400); shot("home_yena_blink");
+	ui_yena_state(4, false, "Connected to Yena");
+	for (int k = 1; k <= 8; k++) { char nm[32]; run(1000); snprintf(nm, sizeof nm, "home_yena_up%d", k); shot(nm); }
+	step("yena page");
+	/* the battery page under the paw, then the settings: the gear, several moments of its turn */
 	tx = 233; ty = 380; run(40);
 	for (int y = 380; y >= 160; y -= 20) { ty = y; run(20); }
 	tx = -1; run(600);
@@ -129,6 +140,9 @@ int main(void)
 	tx = -1; run(600); step("back on the battery");
 	tx = 233; ty = 100; run(40);
 	for (int y = 100; y <= 400; y += 25) { ty = y; run(20); }
+	tx = -1; run(600); step("back on yena");
+	tx = 233; ty = 100; run(40);
+	for (int y = 100; y <= 400; y += 25) { ty = y; run(20); }
 	tx = -1; run(600); step("back on wifi");
 	tx = 233; ty = 100; run(40);
 	for (int y = 100; y <= 400; y += 25) { ty = y; run(20); }
@@ -141,15 +155,15 @@ int main(void)
 	run(200);
 	printf("wifi tap: %s, home %d\n", nev > before && evs[nev - 1].t == EV_UI_MENU && evs[nev - 1].i == MENU_WIFI ? "opens networks" : "NOTHING", ui_home_active());
 	/* the app answers with the screen: it comes out of the dark, then the eyes come down from the top */
-	ui_menu("0.2.0", NULL, 60, 90, 30); run(90); shot("dive_menu1"); run(150); shot("dive_menu2"); run(180); shot("dive_menu3");
+	ui_menu("0.2.0", 60, 90, 30); run(90); shot("dive_menu1"); run(150); shot("dive_menu2"); run(180); shot("dive_menu3");
 	run(700); shot("dive_menu4");
 	ui_home(true); run(300); step("home again");
 	/* a short quick flick (60 px in two samples) turns the page too */
 	tx = 233; ty = 300; run(30); ty = 270; run(16); ty = 240; run(16); tx = -1; run(700); shot("flick_short");
 	ui_home(true); run(300);
-	/* the update page, the fifth: the pizza box shut, rattling, open with a pizza; then open and empty */
+	/* the update page, the sixth: the pizza box shut, rattling, open with a pizza; then open and empty */
 	for (int pass = 0; pass < 2; pass++) {
-		for (int pg = 0; pg < 4; pg++) {
+		for (int pg = 0; pg < 5; pg++) {
 			tx = 233; ty = 380; run(40);
 			for (int y = 380; y >= 160; y -= 20) { ty = y; run(20); }
 			tx = -1; run(500);
@@ -233,7 +247,7 @@ int main(void)
 	ui_chat_show(); run(500);
 	step("status storm");
 	ui_chat_add(true, "hello 😀"); ui_chat_add(false, "hi there"); ui_chat_delta("writing"); run(300); shot("chat");
-	ui_menu("0.2.0", NULL, 60, 90, 30); run(300); shot("menu"); step("menu");
+	ui_menu("0.2.0", 60, 90, 30); run(300); shot("menu"); step("menu");
 	{ /* the menu scrolled to its choice rows */
 		lv_obj_t *scr = lv_screen_active(); lv_obj_t *l = lv_obj_get_child(scr, 0);
 		for (uint32_t i = 0; i < lv_obj_get_child_count(scr); i++) if (lv_obj_get_child_count(lv_obj_get_child(scr, i)) > 5) l = lv_obj_get_child(scr, i);

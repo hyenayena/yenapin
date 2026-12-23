@@ -35,6 +35,10 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - Home: a set-up pin shows only its eyes, big, until the top key (PWR) is pressed; the button
   toggles back, and a minute without touches returns to the eyes (not while an ask, a confirmation, the keyboard or
   an update is open). Asks come up over the eyes. The first press or touch on a dark screen only wakes it.
+- The home's pages, a swipe up or down: the eyes, Wi-Fi, the link to yena, the battery, the settings, the updates. The link
+  is a yellow 3D paw whose pads light up like the waves of the Wi-Fi logo, a step each: the big pad (a server is set),
+  then the toes from left to right: Wi-Fi, yena answers, the keys agreed, online. The toe of the step under way blinks;
+  a tap opens the server's address.
 - Back: swipe from the left edge (the screen follows your finger); there are no Back buttons.
 - The character lives inside the pin: after 90 s without touches (Settings → Screen off after: 30 s to 10 min; no dim step before) it looks to one side and walks
   out past the edge of the screen, bobbing with its steps, and the screen goes dark (AMOLED burn-in). A touch, the

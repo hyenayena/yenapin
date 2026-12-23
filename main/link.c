@@ -182,6 +182,7 @@ static void on_text(const char *s, size_t len)
 			if (plog_full()) cJSON_AddTrueToObject(a, "push");
 			cJSON_AddBoolToObject(a, "debug", store_get_i32("debug", 0) != 0);
 			hs = HS_AUTH;
+			app_post(EV_LINK_STEP, 0, NULL);
 			seal_send(a);
 			cJSON_Delete(a);
 		}
@@ -240,6 +241,7 @@ static void on_ws(void *arg, esp_event_base_t base, int32_t id, void *data)
 		rx_drop = false;
 		if (have_key) send_hello();
 		else send_pair();
+		app_post(EV_LINK_STEP, 0, NULL);
 		break;
 	case WEBSOCKET_EVENT_DISCONNECTED:
 	case WEBSOCKET_EVENT_CLOSED:
@@ -337,6 +339,17 @@ void link_stop(void)
 }
 
 bool link_online(void) { return ws && hs == HS_ONLINE; }
+
+int link_step(void)
+{
+	if (!ws) return 0;
+	switch (hs) {
+	case HS_NONE: return 1;
+	case HS_AUTH: return 3;
+	case HS_ONLINE: return 4;
+	default: return 2;
+	}
+}
 
 bool link_send(const cJSON *msg)
 {

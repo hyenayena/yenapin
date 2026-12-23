@@ -60,6 +60,11 @@ typedef enum {
 	WIFI_UI_UP,
 } wifi_ui_t;
 void ui_wifi_state(wifi_ui_t st, const char *ssid);
+/* The link to yena on the home's third page: a yellow paw whose pads light up like the waves of the Wi-Fi logo. lit:
+ * -1 no server set, 0 only the big pad (no Wi-Fi), then a toe for each step of the link: 1 Wi-Fi, 2 yena answers,
+ * 3 the keys agreed, 4 online; busy: the next toe blinks (the pin is working on that step). A tap opens the server's
+ * address (EV_UI_MENU MENU_SERVER). */
+void ui_yena_state(int lit, bool busy, const char *text);
 /* The hardware button: wakes a dark screen, else toggles the home. */
 void ui_button(void);
 

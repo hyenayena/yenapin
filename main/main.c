@@ -558,6 +558,16 @@ static bool update_drops(app_event_t *ev)
 	}
 }
 
+/* The paw on the home: its toes are the steps of the link (ui.h). */
+static void show_yena(void)
+{
+	if (!server[0]) ui_yena_state(-1, false, "No Yena server");
+	else if (!wifi_is_up()) ui_yena_state(0, have_net, "Waiting for Wi-Fi");
+	else if (link_online()) ui_yena_state(4, false, "Connected to Yena");
+	else if (!link_paired() && link_step() == 2) ui_yena_state(2, true, "Pairing with Yena");
+	else ui_yena_state(LV_MAX(1, link_step()), true, link_step() < 2 ? "Looking for Yena" : "Connecting to Yena");
+}
+
 static void handle(app_event_t *ev)
 {
 	if (update_drops(ev)) return;
@@ -686,6 +696,8 @@ static void handle(app_event_t *ev)
 	case EV_LINK_STATE:
 		on_link_state((link_state_t)ev->i, ev->data);
 		break;
+	case EV_LINK_STEP:
+		break; /* shown below */
 	case EV_LINK_MSG:
 		on_message(ev->data);
 		cJSON_Delete(ev->data);
@@ -720,6 +732,7 @@ static void handle(app_event_t *ev)
 	}
 	free(ev->data);
 	ui_wifi_state(wifi_is_up() ? WIFI_UI_UP : have_net ? WIFI_UI_JOINING : WIFI_UI_OFF, wifi_ssid());
+	show_yena();
 }
 
 void app_main(void)
@@ -761,6 +774,7 @@ void app_main(void)
 	ESP_LOGI(TAG, "yenapin %s (reset %d, wake causes 0x%lx)", fw(), esp_reset_reason(), (unsigned long)esp_sleep_get_wakeup_causes());
 
 	ui_wifi_state(have_net ? WIFI_UI_JOINING : WIFI_UI_OFF, NULL);
+	show_yena();
 	if (have_net) {
 		screen = S_WIFI_JOIN;
 		ui_status(LV_SYMBOL_WIFI, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);

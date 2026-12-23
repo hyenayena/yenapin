@@ -30,6 +30,7 @@ typedef enum {
 	EV_WIFI_DOWN,        /* i: reason */
 	EV_WIFI_FAIL,        /* i: reason */
 	EV_LINK_STATE,       /* i: link_state_t, data: optional text */
+	EV_LINK_STEP,        /* the link got a step further (link_step) */
 	EV_LINK_MSG,         /* data: cJSON message */
 	EV_OTA_PROGRESS,     /* i: percent */
 	EV_OTA_FAIL,         /* data: reason */

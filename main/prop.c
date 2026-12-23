@@ -117,6 +117,21 @@ void prop_disc(prop_poly_t *o, float x, float y, float r)
 	circle(o, x, y, r);
 }
 
+void prop_oval(prop_poly_t *o, float cx, float cy, float rx, float ry, float rot, float lobes)
+{
+	const int n = lobes > 0 ? 36 : 22;
+	const float c = cosf(rot * (float)M_PI / 180), s = sinf(rot * (float)M_PI / 180);
+	for (int i = 0; i < n; i++) {
+		float a = 2 * (float)M_PI * i / n;
+		float k = 1 + lobes * cosf(3 * (a + (float)M_PI / 2));
+		float x = rx * k * cosf(a), y = ry * k * sinf(a);
+		o->p[i] = (prop_pt_t){cx + x * c - y * s, cy + x * s + y * c};
+	}
+	o->n = n;
+	o->nc = 1;
+	o->ends[0] = n;
+}
+
 void prop_hole(prop_poly_t *o, float x, float y, float r)
 {
 	if (o->nc < PROP_CONTOURS) circle(o, x, y, r);
