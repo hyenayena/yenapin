@@ -79,6 +79,14 @@ extern const uint8_t sad_json_start[] asm("_binary_sad_json_start");
 extern const uint8_t sad_json_end[] asm("_binary_sad_json_end");
 extern const uint8_t sleepy_json_start[] asm("_binary_sleepy_json_start");
 extern const uint8_t sleepy_json_end[] asm("_binary_sleepy_json_end");
+extern const uint8_t listening_json_start[] asm("_binary_listening_json_start");
+extern const uint8_t listening_json_end[] asm("_binary_listening_json_end");
+extern const uint8_t thinking_json_start[] asm("_binary_thinking_json_start");
+extern const uint8_t thinking_json_end[] asm("_binary_thinking_json_end");
+extern const uint8_t speaking_json_start[] asm("_binary_speaking_json_start");
+extern const uint8_t speaking_json_end[] asm("_binary_speaking_json_end");
+extern const uint8_t oops_json_start[] asm("_binary_oops_json_start");
+extern const uint8_t oops_json_end[] asm("_binary_oops_json_end");
 
 static emotion_t *list;
 static emotion_t *scratch; /* parsing space: an emotion is too big for a task's stack */
@@ -301,21 +309,43 @@ int eyes_names(const char **out, int max)
 	return n;
 }
 
+/* The emotion chosen by the user or yena; `cur` is another one while a mood is on (eyes_mood). */
+static char chosen[EYES_NAME + 1] = "calm";
+static bool mooded;
+
+static void switch_to(int i)
+{
+	if (i < 0 || i == cur) return;
+	cur = i;
+	etime = 0;
+	anim = 0;
+	next_blink = esp_timer_get_time() + (int64_t)(rnd(0.4f, 1.2f) * 1e6f);
+	show_mark();
+}
+
 bool eyes_play(const char *name)
 {
 	int i = find(name);
 	if (i < 0) return false;
-	if (i != cur) {
-		cur = i;
-		etime = 0;
-		anim = 0;
-		next_blink = esp_timer_get_time() + (int64_t)(rnd(0.4f, 1.2f) * 1e6f);
-		show_mark();
-	}
+	strlcpy(chosen, list[i].name, sizeof(chosen));
+	if (!mooded) switch_to(i);
 	return true;
 }
 
-const char *eyes_current(void) { return cur >= 0 ? list[cur].name : ""; }
+void eyes_mood(const char *name)
+{
+	int i = name ? find(name) : -1;
+	if (i >= 0) {
+		mooded = true;
+		switch_to(i);
+	} else if (mooded) {
+		mooded = false;
+		i = find(chosen);
+		switch_to(i >= 0 ? i : find("calm"));
+	}
+}
+
+const char *eyes_current(void) { return chosen; }
 
 static void load_builtin(const uint8_t *start, const uint8_t *end)
 {
@@ -1037,6 +1067,10 @@ void eyes_init(void)
 	load_builtin(angry_json_start, angry_json_end);
 	load_builtin(sad_json_start, sad_json_end);
 	load_builtin(sleepy_json_start, sleepy_json_end);
+	load_builtin(listening_json_start, listening_json_end);
+	load_builtin(thinking_json_start, thinking_json_end);
+	load_builtin(speaking_json_start, speaking_json_end);
+	load_builtin(oops_json_start, oops_json_end);
 	cur = find("calm");
 	if (cur >= 0) {
 		float start[P_COUNT];

@@ -12,7 +12,7 @@ typedef enum {
 } eyes_layout_t;
 
 #define EYES_TOP_BOTTOM 150 /* content of a screen starts below this in the EYES_TOP layout */
-#define EYES_MAX 64
+#define EYES_MAX 72 /* yena's (64 at most) and the built-in ones */
 #define EYES_NAME 24
 
 /* Creates the eyes on the system layer (above screens and overlays; touches pass through). */
@@ -22,6 +22,10 @@ void eyes_init(void);
 void eyes_layout(eyes_layout_t layout);
 /* Plays an emotion by name; the shapes glide from the current pose. False when there is no such emotion. */
 bool eyes_play(const char *name);
+/* Shows another emotion for a while over the chosen one (talking: listening, thinking, speaking, oops); NULL brings the
+ * chosen one back. */
+void eyes_mood(const char *name);
+/* The chosen emotion. */
 const char *eyes_current(void);
 /* Glances towards a point on the screen for a moment. */
 void eyes_look(int x, int y);

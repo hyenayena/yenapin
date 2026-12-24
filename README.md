@@ -1,12 +1,18 @@
 # yenapin
 
-Firmware for the pin: a round 1.75" touch screen on your desk that talks with [yena](https://github.com/hyenayena)'s chat. You write to the chat, read its answers, and answer its questions and tool permissions on the pin. yena's side is the `pin` module.
+Firmware for the pin: a round 1.75" touch screen on your desk that talks with [yena](https://github.com/hyenayena)'s chat. You talk to the chat, or write to it when yena has no voice, and answer its questions and tool permissions on the pin. yena's side is the `pin` module.
 
 Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, CST9217 touch, ESP32-S3 with 8 MB PSRAM and 32 MB flash).
 
 ## What it does
 - Wi-Fi: pick a network from a scan, type the password on the pin; up to 6 networks are remembered and the strongest one in range is joined at boot and after a drop.
-- Keyboard: QWERTY rows shaped to the round screen (10, 9, 9 and 5 keys). A key shows big above your finger while you press it and types when you lift it, so you can slide to the right one. Shift (once), digits and symbols.
+- Voice (yena's `voice` module; PROTOCOL.md, Voice): hold the lower key (BOOT), speak, let go; the message goes to the chat and its
+  answer is spoken. There is no keyboard and no chat text then, only the eyes: they listen while the key is held,
+  think, speak, and make a face with a short line of text when something is wrong. A tap of the key silences the
+  speech, or stops the answer when nothing is being said. Tool permissions still come as cards to touch; a question is
+  answered by touch or by voice. When the module cannot work (no models, no key) the pin keeps its eyes and says why.
+  A recording is at most 60 s. Volume is in the settings.
+- Keyboard (when yena has no voice module, and for Wi-Fi and addresses): QWERTY and Ukrainian rows (messages only, a key switches) shaped to the round screen. A key shows big above your finger while you press it and types when you lift it, so you can slide to the right one. Shift (once), digits and symbols.
 - Chat: messages and answers in a scrolling column, the answer as it is written, what the chat is doing, a stop button and a spinning ring while it works.
   The column stops at the band with the buttons, so scrolling draws only what shows; an answer being written follows
   the end only while you are there (scroll back and it leaves you reading) and moves without an animation, so the
@@ -16,7 +22,7 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - Debug mode (Settings → Debug mode, or `pin debug on|off` in yena, applied at the next connection): an FPS counter on screen and `jank`/`perf` lines in the log.
 - Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena. Once confirmed, the update has the pin to itself: touch and the button are off, the eyes and props stop, the connection to yena closes, asks are dropped and Wi-Fi power saving is off. A slice of pizza on screen is bitten from the tip to the crust as the download goes, the crust goes last, the screen fades to dark and the pin restarts on its eyes. A failed update shows the reason and restarts the pin too.
 - Eyes: two eyes live above every screen (small over the keyboard and asks). Emotions come from
-  yena (edited on its `/pin/eyes` page, up to 64) and four are built in; Settings → Emotions plays one and keeps it.
+  yena (edited on its `/pin/eyes` page, up to 64) and four are built in (four more are for talking); Settings → Emotions plays one and keeps it.
 - Cartoon eyes: an emotion has up to three animations (`loop`/`keys`, then `more`), played in a random order one
   loop at a time. Besides the shape a pose can move the pair (`x`, `y`), make one eye bigger (`asym`), wink (`wink`,
   drawn as ^), turn the eyes into hearts (`heart`) or the pupils into gold stars (`star`), cross the eyes out (`ko`),
@@ -52,8 +58,8 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   back with `sync`). A running update keeps the screen lit;
   an unconfirmed update and a shown pairing code keep it up, dark, until they end. While awake the connection is pinged once a minute.
 - Keys: the top one (PWR, the AXP2101's power key, which the board also brings to GPIO3, high while pressed) wakes
-  the pin (a press of 128 ms or longer when its power is cut) and toggles the home; a long press powers the board off in the PMIC. The lower one (BOOT, GPIO0) has no
-  function yet. GPIO3 is watched through its interrupt, not polled, and wakes the pin from deep sleep (ext0).
+  the pin (a press of 128 ms or longer when its power is cut) and toggles the home; a long press powers the board off in the PMIC. The lower one (BOOT, GPIO0) is
+  held to talk; it does not wake a pin that is off or asleep, and held while the power comes on it starts the chip's download mode. GPIO3 is watched through its interrupt, not polled, and wakes the pin from deep sleep (ext0).
 - Empty battery: the pin stops at 5 % (or 3.3 V under load) without USB power, not at the gauge's 0 %, so the cell is
   kept off its bottom: it shows a small dim sad face and the battery with its percent for a moment, then the AXP2101
   cuts the power (as when it waits for the key); a press of the top key powers it on and shows them
@@ -81,6 +87,7 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 ## Layout
 - `main/main.c` the app task: one queue of events from the UI, Wi-Fi, the link and OTA, and the screen state machine
 - `main/ui.c` LVGL screens: status, Wi-Fi list, keyboard, pairing, chat, settings, asks, the update's pizza
+- `main/audio.c` the microphones and the speaker: a recording streamed to yena, speech played from a buffer; `main/talk_key.c` the lower key
 - `main/wifi.c` scan, join, remembered networks, reconnects
 - `main/link.c` the WebSocket to yena, pairing and the sealed session; `main/proto.c` the cryptography
 - `main/eyes.c` the eyes: emotions (`main/eyes/*.json` built in), springs, blinks, each eye's geometry; `main/eyes_draw.c` paints an eye
@@ -94,7 +101,7 @@ Without the PMIC or a battery the indicator stays hidden.
 
 Host test: `tools/host/run.sh` (after `idf.py build`, needs clang) runs `ui.c`, `eyes.c`, `eyes_draw.c` and `emoji.c` with the real
 LVGL on the computer under AddressSanitizer through boot, screen changes in quick succession, settings, emotions,
-keyboard, swipes, asks and an update; run it before a release. With `EMOTIONS=<folder>` it also plays every emotion there
+keyboards, swipes, asks, talking and an update; run it before a release. With `EMOTIONS=<folder>` it also plays every emotion there
 and shoots it three times (`build/host/eyes_<name>_<k>.ppm`; the waits in ms from `EYES_SHOTS`, default `1100,730,730`). A failed LVGL check on the pin restarts it
 (`main/lv_assert_reboot.h`), so a bad update rolls back by itself instead of freezing.
 

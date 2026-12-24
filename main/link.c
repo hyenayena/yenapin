@@ -13,14 +13,21 @@
 #include "proto.h"
 #include "link.h"
 #include "plog.h"
+#include "audio.h"
 
 static const char *TAG = "link";
 
 typedef enum { HS_NONE, HS_PAIR_SENT, HS_PAIR_PROVED, HS_HELLO_SENT, HS_AUTH, HS_ONLINE } hs_t;
 
+/* A sealed frame that begins with this byte is audio (PROTOCOL.md, Voice); JSON begins with '{'. */
+#define AUDIO_MARK 0x01
+
 #define CODE_TTL_US (9LL * 60 * 1000000)
 
 static esp_websocket_client_handle_t ws;
+/* Held while a message is sealed and sent, and while the client goes away. Never taken by the client's own task: it
+ * runs on_ws holding the client's lock, which a sender waits for with mu in its hand (each waited for the other until
+ * the send timed out, and its lost frame broke the sealed channel). */
 static SemaphoreHandle_t mu;
 static hs_t hs = HS_NONE;
 static bool running = false;
@@ -116,16 +123,18 @@ static void send_pair(void)
 	app_post(EV_LINK_STATE, LINK_PAIRING, app_strdup(code));
 }
 
+static bool seal_send_bytes(const uint8_t *msg, size_t len, int timeout_ms)
+{
+	if (len + PROTO_TAG > PROTO_MAX_FRAME) return false;
+	size_t n = proto_seal(&ch, msg, len, tx_buf);
+	return esp_websocket_client_send_bin(ws, (const char *)tx_buf, n, pdMS_TO_TICKS(timeout_ms)) == (int)n;
+}
+
 static bool seal_send(const cJSON *msg)
 {
 	char *s = cJSON_PrintUnformatted(msg);
 	if (!s) return false;
-	size_t len = strlen(s);
-	bool ok = false;
-	if (len + PROTO_TAG <= PROTO_MAX_FRAME) {
-		size_t n = proto_seal(&ch, (const uint8_t *)s, len, tx_buf);
-		ok = esp_websocket_client_send_bin(ws, (const char *)tx_buf, n, pdMS_TO_TICKS(5000)) == (int)n;
-	}
+	bool ok = seal_send_bytes((const uint8_t *)s, strlen(s), 5000);
 	cJSON_free(s);
 	return ok;
 }
@@ -181,6 +190,7 @@ static void on_text(const char *s, size_t len)
 			cJSON_AddNumberToObject(a, "logs", plog_count());
 			if (plog_full()) cJSON_AddTrueToObject(a, "push");
 			cJSON_AddBoolToObject(a, "debug", store_get_i32("debug", 0) != 0);
+			cJSON_AddTrueToObject(a, "voice");
 			hs = HS_AUTH;
 			app_post(EV_LINK_STEP, 0, NULL);
 			seal_send(a);
@@ -209,14 +219,17 @@ static void on_binary(const uint8_t *data, size_t len)
 	if (hs != HS_AUTH && hs != HS_ONLINE) return;
 	uint8_t *pt = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
 	if (!pt) return;
-	xSemaphoreTake(mu, portMAX_DELAY);
-	int n = proto_open(&ch, data, len, pt);
-	xSemaphoreGive(mu);
+	int n = proto_open(&ch, data, len, pt); /* only this task opens frames */
 	if (n < 0) {
 		ESP_LOGW(TAG, "frame does not authenticate");
 		free(pt);
 		hs = HS_NONE;
 		app_post(EV_LINK_STATE, LINK_ERROR, app_strdup("The secure channel failed"));
+		return;
+	}
+	if (n >= 2 && pt[0] == AUDIO_MARK) {
+		if (hs == HS_ONLINE) audio_speech(pt[1], pt + 2, n - 2);
+		free(pt);
 		return;
 	}
 	cJSON *j = cJSON_ParseWithLength((const char *)pt, n);
@@ -332,10 +345,13 @@ void link_stop(void)
 {
 	if (!ws) return;
 	running = false;
+	hs = HS_NONE; /* nobody starts a send any more; one under way ends first */
+	xSemaphoreTake(mu, portMAX_DELAY);
 	esp_websocket_client_stop(ws);
 	esp_websocket_client_destroy(ws);
 	ws = NULL;
 	hs = HS_NONE;
+	xSemaphoreGive(mu);
 }
 
 bool link_online(void) { return ws && hs == HS_ONLINE; }
@@ -353,9 +369,19 @@ int link_step(void)
 
 bool link_send(const cJSON *msg)
 {
-	if (!link_online()) return false;
 	xSemaphoreTake(mu, portMAX_DELAY);
-	bool ok = seal_send(msg);
+	bool ok = link_online() && seal_send(msg);
+	xSemaphoreGive(mu);
+	return ok;
+}
+
+bool link_send_audio(const uint8_t *pcm, size_t len)
+{
+	static uint8_t frame[2 + 3200] = {AUDIO_MARK, 0};
+	if (len > sizeof(frame) - 2) return false;
+	xSemaphoreTake(mu, portMAX_DELAY);
+	memcpy(frame + 2, pcm, len);
+	bool ok = link_online() && seal_send_bytes(frame, len + 2, 3000);
 	xSemaphoreGive(mu);
 	return ok;
 }

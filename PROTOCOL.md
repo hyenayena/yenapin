@@ -23,8 +23,8 @@ A wait ends after 10 minutes (`error` `expired`); the pin then shows a new code.
 1. pin → `{"t":"hello","v":1,"dev":"<id>","e":"<ephemeral>","n":"<16 random bytes>"}`
 2. yena → `{"t":"hello","e":"<ephemeral>","n":"<16 random bytes>"}`, or `{"t":"error","code":"unknown-device"}` when it does not know the id (the pin erases its key and pairs again)
 3. Both: `okm = HKDF(salt = dk, ikm = X25519, info = "yenapin-session-v1" ‖ len(dev) as one byte ‖ dev ‖ e_pin ‖ e_yena ‖ n_pin ‖ n_yena, 64)`; the pin sends with `okm[0..32]`, yena with `okm[32..64]`.
-4. Every later frame is binary: `ChaCha20-Poly1305(key, nonce = 4 zero bytes ‖ counter as 8 bytes little endian, no associated data)` over UTF-8 JSON; each direction counts from 0. A frame that does not open ends the connection.
-5. The pin's first frame is `{"t":"auth","fw":"x.y.z","logs":<lines>,"push":true,"debug":false}`; yena answers `{"t":"ready","name":"<pin name>","logs":true,"debug":true}`. `logs` and `push` are about the pin's log (see Logs); `push` and the `logs` of `ready` are left out when false. `debug` in `auth` is the pin's debug mode; yena adds `debug` to `ready` only to change it (`pin debug`), and the pin stores the new mode as if it were set in its settings.
+4. Every later frame is binary: `ChaCha20-Poly1305(key, nonce = 4 zero bytes ‖ counter as 8 bytes little endian, no associated data)` over UTF-8 JSON, or over audio (first byte `0x01`, see Voice); each direction counts from 0. A frame that does not open ends the connection.
+5. The pin's first frame is `{"t":"auth","fw":"x.y.z","logs":<lines>,"push":true,"debug":false,"voice":true}`; yena answers `{"t":"ready","name":"<pin name>","logs":true,"debug":true}`. `logs` and `push` are about the pin's log (see Logs); `push` and the `logs` of `ready` are left out when false. `debug` in `auth` is the pin's debug mode; yena adds `debug` to `ready` only to change it (`pin debug`), and the pin stores the new mode as if it were set in its settings. `voice` says that the pin can talk (see Voice).
 
 Fresh ephemeral keys on both sides give forward secrecy; the counters stop replays and reordering. At most 64 KiB per message.
 
@@ -53,6 +53,16 @@ yena → pin:
 - `{"t":"emotions","names":["calm",…]}`: the emotions yena has; the pin drops other ones it got earlier (the built-in ones stay)
 - `{"t":"emote","name":"…"}`: play this emotion now (Play on pin in the editor)
 - `{"t":"update","ver":"x.y.z","size":<bytes>,"sha":"<sha256 hex>","url":"/pin/fw/<token>"}`, or `{"t":"update","ver":""}` when there is nothing newer
+
+## Voice
+
+A pin whose `auth` has `"voice":true` talks with yena when yena has a voice module; without the field yena sends nothing of this. Audio is 16 kHz mono signed 16-bit little-endian PCM both ways.
+
+1. Right after `ready`, and again whenever it changes, yena sends `{"t":"voice","mode":"none"|"on"|"off","why":"…"}`. `none`: no voice module, the chat is written on the keyboard. `on`: recognition and speech both work; the pin shows only its eyes. `off`: there is a module but it cannot work now, `why` in a line for the user; still only the eyes.
+2. The pin starts a recording with `{"t":"rec","on":true}`, sends its audio as sealed frames `0x01 ‖ 0x00 ‖ PCM` (at most 3200 bytes of PCM, 100 ms) as it is made, and ends it with `{"t":"rec","on":false}`; with `"cancel":true` yena throws it away and answers nothing. A recording is at most 60 s. A new one silences the speech.
+3. yena answers every recording that was not cancelled with exactly one `{"t":"heard","x":"<text>"}`; the text is empty when nothing was heard or it failed (an `err` with the reason comes first). The text goes to the chat as a message, except when the recording was started with `"answer":true`: then it is only returned, and the pin uses it as the answer to the open question.
+4. The answer to a spoken message is spoken as it is written: frames `0x01 ‖ id ‖ PCM`, `id` 1 to 255, one for each speech; a frame without PCM ends it. yena sends at most about 4 s ahead of real time. The pin ignores the rest of a speech it has silenced.
+5. `{"t":"hush"}` from the pin: stop speaking.
 
 ## Logs
 
