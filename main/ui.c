@@ -47,6 +47,8 @@ static lv_style_t st_anim;
 
 static lv_obj_t *home_obj; /* the home: big eyes over everything, until the button */
 static bool home;
+static bool voice_on; /* yena has voice: the chat is only the eyes, talked with by the lower key (ui_voice) */
+static bool busy;     /* a talk is under way: the screen stays on */
 static bool ota_on; /* an update runs: no input, nothing else drawn (ui_ota) */
 static eyes_layout_t want_layout(void);
 static bool waiting(void);
@@ -146,6 +148,7 @@ static void hide_under_home(void)
 
 static bool dive_waiting; /* the screen went dark for a screen to come (dive_into) */
 static void dive_reveal(void);
+static void set_home(bool on);
 
 /* Shows a screen at once: no fade (a screen fading in shows what is under it). */
 static void load(lv_obj_t *scr, eyes_layout_t eyes)
@@ -156,11 +159,15 @@ static void load(lv_obj_t *scr, eyes_layout_t eyes)
 	lv_anim_delete(scr, NULL);
 	lv_obj_set_style_translate_x(scr, 0, 0);
 	lv_obj_set_style_opa(scr, LV_OPA_COVER, 0);
-	if (old == scr) return;
+	if (old == scr) {
+		if (voice_on && !home && scr == chat_scr) set_home(true);
+		return;
+	}
 	lv_screen_load(scr);
 	hide_under_home();
 	if (old && old != chat_scr) lv_obj_delete_async(old);
 	if (dive_waiting) dive_reveal();
+	if (voice_on && !home && scr == chat_scr) set_home(true);
 }
 
 static lv_obj_t *label(lv_obj_t *parent, const char *text, const lv_font_t *font, uint32_t color, int width)
@@ -484,6 +491,7 @@ static void idle_timer_cb(lv_timer_t *t)
 {
 	perf_log();
 	if (ota_on) return;
+	if (busy) lv_display_trigger_activity(NULL);
 	uint32_t idle = lv_display_get_inactive_time(NULL);
 	/* Untouched for a minute: back to the eyes, unless something waits for an answer or text is being typed. */
 	if (!home && idle > HOME_AFTER_MS && !waiting()) set_home(true);
@@ -548,7 +556,8 @@ void ui_button(void)
 		wake();
 	} else {
 		lv_display_trigger_activity(NULL);
-		set_home(!home);
+		/* with voice there is nothing under the eyes: the key brings them back from any of the home's pages */
+		set_home(!home || (voice_on && lv_screen_active() == chat_scr));
 	}
 	unlock();
 }
@@ -712,7 +721,7 @@ static int min_i(int a, int b) { return a < b ? a : b; }
 #define KB_ACT_H 50
 #define KB_MARGIN 6
 
-enum { KB_LOWER, KB_UPPER, KB_NUM, KB_SYM };
+enum { KB_LOWER, KB_UPPER, KB_UK_LOWER, KB_UK_UPPER, KB_NUM, KB_SYM, KB_LAYERS };
 
 #define K_SHIFT LV_SYMBOL_UP
 #define K_BACK LV_SYMBOL_BACKSPACE
@@ -721,31 +730,38 @@ enum { KB_LOWER, KB_UPPER, KB_NUM, KB_SYM };
 #define K_SYM "#+="
 #define K_SPACE "space"
 #define K_ENTER LV_SYMBOL_NEW_LINE
+#define K_UK "Укр"
+#define K_EN "Eng"
 
-static const char *const map_r1[4][11] = {
+static const char *const map_r1[KB_LAYERS][13] = {
 	{"q", "w", "e", "r", "t", "y", "u", "i", "o", "p", ""},
 	{"Q", "W", "E", "R", "T", "Y", "U", "I", "O", "P", ""},
+	{"й", "ц", "у", "к", "е", "н", "г", "ш", "щ", "з", "х", "ї", ""},
+	{"Й", "Ц", "У", "К", "Е", "Н", "Г", "Ш", "Щ", "З", "Х", "Ї", ""},
 	{"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", ""},
 	{"[", "]", "{", "}", "#", "%", "^", "*", "+", "=", ""},
 };
-static const char *const map_r2[4][10] = {
+static const char *const map_r2[KB_LAYERS][13] = {
 	{"a", "s", "d", "f", "g", "h", "j", "k", "l", ""},
 	{"A", "S", "D", "F", "G", "H", "J", "K", "L", ""},
+	{"ф", "і", "в", "а", "п", "р", "о", "л", "д", "ж", "є", "ґ", ""},
+	{"Ф", "І", "В", "А", "П", "Р", "О", "Л", "Д", "Ж", "Є", "Ґ", ""},
 	{"-", "/", ":", ";", "(", ")", "$", "&", "@", ""},
 	{"_", "\\", "|", "~", "<", ">", "`", "'", "\"", ""},
 };
-static const char *const map_r3[4][10] = {
+static const char *const map_r3[KB_LAYERS][13] = {
 	{K_SHIFT, "z", "x", "c", "v", "b", "n", "m", K_BACK, ""},
 	{K_SHIFT, "Z", "X", "C", "V", "B", "N", "M", K_BACK, ""},
+	{K_SHIFT, "я", "ч", "с", "м", "и", "т", "ь", "б", "ю", K_BACK, ""},
+	{K_SHIFT, "Я", "Ч", "С", "М", "И", "Т", "Ь", "Б", "Ю", K_BACK, ""},
 	{K_SYM, ".", ",", "?", "!", "'", "\"", "#", K_BACK, ""},
 	{K_NUM, ".", ",", "?", "!", "*", "%", "&", K_BACK, ""},
 };
-static const char *const map_r4[4][6] = {
-	{K_NUM, ",", K_SPACE, ".", K_ENTER, ""},
-	{K_NUM, ",", K_SPACE, ".", K_ENTER, ""},
-	{K_ABC, ",", K_SPACE, ".", K_ENTER, ""},
-	{K_ABC, ",", K_SPACE, ".", K_ENTER, ""},
-};
+/* The last row: where a message is written it has a key for the other language. */
+static const char *const map_en[] = {K_NUM, K_UK, ",", K_SPACE, ".", K_ENTER, ""};
+static const char *const map_uk[] = {K_NUM, K_EN, ",", K_SPACE, "'", ".", K_ENTER, ""};
+static const char *const map_en_only[] = {K_NUM, ",", K_SPACE, ".", K_ENTER, ""};
+static const char *const map_abc[] = {K_ABC, ",", K_SPACE, ".", K_ENTER, ""};
 
 static struct {
 	lv_obj_t *ta, *rows[4], *preview, *preview_label;
@@ -754,26 +770,43 @@ static struct {
 	bool multiline;
 	text_purpose_t purpose;
 } kb;
+static bool kb_uk; /* messages are written in Ukrainian (ui_kb_uk) */
+
+static bool is_key(const char *k, const char *what) { return strcmp(k, what) == 0; }
+
+/* The letters of the language in use; passwords and addresses are Latin. */
+static int kb_letters(void) { return kb.multiline && kb_uk ? KB_UK_LOWER : KB_LOWER; }
 
 static void kb_apply_layer(void)
 {
-	lv_buttonmatrix_set_map(kb.rows[0], map_r1[kb.layer]);
-	lv_buttonmatrix_set_map(kb.rows[1], map_r2[kb.layer]);
-	lv_buttonmatrix_set_map(kb.rows[2], map_r3[kb.layer]);
-	lv_buttonmatrix_set_map(kb.rows[3], map_r4[kb.layer]);
+	bool uk = kb.layer == KB_UK_LOWER || kb.layer == KB_UK_UPPER;
+	const char *const *last = kb.layer >= KB_NUM ? map_abc : uk ? map_uk : kb.multiline ? map_en : map_en_only;
+	const char *const *maps[4] = {map_r1[kb.layer], map_r2[kb.layer], map_r3[kb.layer], last};
+	/* Caps keep the key sizes even: 10, 9, 9 and 5 or 6 keys; the Ukrainian rows (12, 12, 11, 7) take all there is. */
+	static const int caps[4] = {430, 400, 430, 400};
 	for (int r = 0; r < 4; r++) {
-		lv_buttonmatrix_set_button_ctrl_all(kb.rows[r], LV_BUTTONMATRIX_CTRL_CLICK_TRIG | LV_BUTTONMATRIX_CTRL_NO_REPEAT);
+		lv_obj_t *row = kb.rows[r];
+		lv_obj_set_width(row, min_i(uk ? 448 : caps[r], fit_w(KB_ROWS_Y + r * (KB_ROW_H + KB_ROW_GAP), KB_ROW_H, KB_MARGIN)));
+		lv_obj_set_style_pad_column(row, uk && r < 3 ? 3 : 4, 0);
+		lv_buttonmatrix_set_map(row, maps[r]);
+		lv_buttonmatrix_clear_button_ctrl_all(row, LV_BUTTONMATRIX_CTRL_CHECKED); /* a map of the same size keeps it */
+		lv_buttonmatrix_set_button_ctrl_all(row, LV_BUTTONMATRIX_CTRL_CLICK_TRIG | LV_BUTTONMATRIX_CTRL_NO_REPEAT);
+		if (r < 2) continue;
+		for (int i = 0; maps[r][i][0]; i++) {
+			const char *k = maps[r][i];
+			int w = is_key(k, K_SPACE) ? 6 : is_key(k, K_SHIFT) || is_key(k, K_BACK) || is_key(k, K_ENTER) || strlen(k) > 2 ? 3 : 2;
+			lv_buttonmatrix_set_button_width(row, i, w);
+			if (is_key(k, K_BACK)) lv_buttonmatrix_clear_button_ctrl(row, i, LV_BUTTONMATRIX_CTRL_NO_REPEAT);
+		}
 	}
-	lv_buttonmatrix_clear_button_ctrl(kb.rows[2], 8, LV_BUTTONMATRIX_CTRL_NO_REPEAT);
-	lv_buttonmatrix_set_button_width(kb.rows[2], 0, 3);
-	lv_buttonmatrix_set_button_width(kb.rows[2], 8, 3);
-	for (int i = 1; i < 8; i++) lv_buttonmatrix_set_button_width(kb.rows[2], i, 2);
-	lv_buttonmatrix_set_button_width(kb.rows[3], 0, 3);
-	lv_buttonmatrix_set_button_width(kb.rows[3], 1, 2);
-	lv_buttonmatrix_set_button_width(kb.rows[3], 2, 6);
-	lv_buttonmatrix_set_button_width(kb.rows[3], 3, 2);
-	lv_buttonmatrix_set_button_width(kb.rows[3], 4, 3);
-	if (kb.layer == KB_UPPER) lv_buttonmatrix_set_button_ctrl(kb.rows[2], 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+	if (kb.layer == KB_UPPER || kb.layer == KB_UK_UPPER) lv_buttonmatrix_set_button_ctrl(kb.rows[2], 0, LV_BUTTONMATRIX_CTRL_CHECKED);
+}
+
+void ui_kb_uk(bool on)
+{
+	lock();
+	kb_uk = on;
+	unlock();
 }
 
 static void kb_done(void)
@@ -785,15 +818,23 @@ static void kb_done(void)
 static void kb_key(const char *k)
 {
 	if (strcmp(k, K_SHIFT) == 0) {
-		kb.layer = kb.layer == KB_UPPER ? KB_LOWER : KB_UPPER;
-		kb.caps_once = kb.layer == KB_UPPER;
+		/* each lower layer is followed by its upper one */
+		bool upper = kb.layer == KB_UPPER || kb.layer == KB_UK_UPPER;
+		kb.layer += upper ? -1 : 1;
+		kb.caps_once = !upper;
 		kb_apply_layer();
 	} else if (strcmp(k, K_NUM) == 0) {
 		kb.layer = KB_NUM;
 		kb_apply_layer();
 	} else if (strcmp(k, K_ABC) == 0) {
-		kb.layer = KB_LOWER;
+		kb.layer = kb_letters();
 		kb_apply_layer();
+	} else if (strcmp(k, K_UK) == 0 || strcmp(k, K_EN) == 0) {
+		kb_uk = !kb_uk;
+		kb.caps_once = false;
+		kb.layer = kb_letters();
+		kb_apply_layer();
+		app_post(EV_UI_KB_UK, kb_uk, NULL);
 	} else if (strcmp(k, K_SYM) == 0) {
 		kb.layer = KB_SYM;
 		kb_apply_layer();
@@ -808,7 +849,7 @@ static void kb_key(const char *k)
 		lv_textarea_add_text(kb.ta, k);
 		if (kb.caps_once) {
 			kb.caps_once = false;
-			kb.layer = KB_LOWER;
+			kb.layer = kb_letters();
 			kb_apply_layer();
 		}
 	}
@@ -869,7 +910,7 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 	lv_obj_t *s = new_screen();
 	kb.purpose = purpose;
 	kb.multiline = purpose == TEXT_MESSAGE || purpose == TEXT_ANSWER;
-	kb.layer = KB_LOWER;
+	kb.layer = kb_letters();
 	kb.caps_once = false;
 
 	if (!kb.multiline) {
@@ -908,9 +949,7 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 		lv_obj_add_event_cb(eye, kb_reveal_cb, LV_EVENT_CLICKED, NULL);
 	}
 
-	/* Caps keep the key sizes even: 10, 9, 9 and 5 keys. */
-	static const int caps[4] = {430, 400, 430, 400};
-	for (int r = 0; r < 4; r++) kb.rows[r] = kb_row(s, KB_ROWS_Y + r * (KB_ROW_H + KB_ROW_GAP), caps[r]);
+	for (int r = 0; r < 4; r++) kb.rows[r] = kb_row(s, KB_ROWS_Y + r * (KB_ROW_H + KB_ROW_GAP), 400);
 	kb_apply_layer();
 
 	const int act_y = KB_ROWS_Y + 4 * (KB_ROW_H + KB_ROW_GAP) + 2;
@@ -969,6 +1008,12 @@ static void bright_cb(lv_event_t *e)
 {
 	lv_obj_t *sl = lv_event_get_target_obj(e);
 	app_post(EV_UI_BRIGHTNESS, lv_slider_get_value(sl), NULL);
+}
+
+static void volume_cb(lv_event_t *e)
+{
+	lv_obj_t *sl = lv_event_get_target_obj(e);
+	app_post(EV_UI_VOLUME, lv_slider_get_value(sl), NULL);
 }
 
 static const int OFF_S[] = {30, 60, 90, 180, 600};
@@ -1051,7 +1096,19 @@ static void fps_row(lv_obj_t *list, int fps)
 	}
 }
 
-void ui_menu(const char *fw, int brightness, int screen_off, int fps)
+static void slider_row(lv_obj_t *list, const char *title, int min, int value, lv_event_cb_t cb)
+{
+	label(list, title, f_small, C_DIM, 0);
+	lv_obj_t *sl = lv_slider_create(list);
+	lv_obj_set_size(sl, 260, 18);
+	lv_slider_set_range(sl, min, 100);
+	lv_slider_set_value(sl, value, LV_ANIM_OFF);
+	lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
+	lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACCENT), LV_PART_KNOB);
+	lv_obj_add_event_cb(sl, cb, LV_EVENT_RELEASED, NULL);
+}
+
+void ui_menu(const char *fw, int brightness, int volume, int screen_off, int fps)
 {
 	char buf[64];
 	lock();
@@ -1061,15 +1118,8 @@ void ui_menu(const char *fw, int brightness, int screen_off, int fps)
 	menu_button(list, LV_SYMBOL_EDIT "  New chat", MENU_NEW_CHAT, 300, C_FAINT, C_TEXT);
 	menu_button(list, LV_SYMBOL_EYE_OPEN "  Emotions", MENU_EMOTIONS, 300, C_FAINT, C_TEXT);
 	menu_button(list, LV_SYMBOL_HOME "  Server", MENU_SERVER, 300, C_FAINT, C_TEXT);
-	lv_obj_t *bl = label(list, "Brightness", f_small, C_DIM, 0);
-	(void)bl;
-	lv_obj_t *sl = lv_slider_create(list);
-	lv_obj_set_size(sl, 260, 18);
-	lv_slider_set_range(sl, 5, 100);
-	lv_slider_set_value(sl, brightness, LV_ANIM_OFF);
-	lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACCENT), LV_PART_INDICATOR);
-	lv_obj_set_style_bg_color(sl, lv_color_hex(C_ACCENT), LV_PART_KNOB);
-	lv_obj_add_event_cb(sl, bright_cb, LV_EVENT_RELEASED, NULL);
+	slider_row(list, "Brightness", 5, brightness, bright_cb);
+	if (voice_on) slider_row(list, "Volume", 0, volume, volume_cb);
 	screen_off_row(list, screen_off);
 	fps_row(list, fps);
 	lv_obj_t *db = button(list, debug ? "Debug mode: on" : "Debug mode: off", 300, 60, debug ? 0x0B2A14 : C_FAINT, debug ? C_TERM : C_TEXT);
@@ -1888,8 +1938,12 @@ static void question_render(void)
 		lv_obj_t *done = button(col, "Done", 200, 56, C_ACCENT, C_BG);
 		lv_obj_add_event_cb(done, multi_done_cb, LV_EVENT_CLICKED, NULL);
 	}
-	lv_obj_t *other = button(col, LV_SYMBOL_KEYBOARD "  Other", 200, 52, C_BG, C_DIM);
-	lv_obj_add_event_cb(other, other_cb, LV_EVENT_CLICKED, NULL);
+	if (voice_on) {
+		label(col, "Or hold the lower key and say it", f_small, C_DIM, 300);
+	} else {
+		lv_obj_t *other = button(col, LV_SYMBOL_KEYBOARD "  Other", 200, 52, C_BG, C_DIM);
+		lv_obj_add_event_cb(other, other_cb, LV_EVENT_CLICKED, NULL);
+	}
 	lv_obj_t *skip = button(col, "Dismiss", 160, 48, C_BG, C_DIM);
 	lv_obj_add_event_cb(skip, dismiss_cb, LV_EVENT_CLICKED, NULL);
 }
@@ -1941,6 +1995,82 @@ void ui_ask_close(const char *id)
 }
 
 bool ui_ask_open(void) { return ask.id[0] != 0; }
+bool ui_ask_is_question(void) { return ask.id[0] != 0 && ask.qs != NULL; }
+
+/* ---------- talking ---------- */
+
+static lv_obj_t *toast;
+static lv_timer_t *toast_timer;
+static const char *mood; /* what the talk is doing, as an emotion; NULL nothing */
+
+/* With voice the eyes tell a trouble too, for as long as its words stay. */
+static void show_mood(void) { eyes_mood(voice_on && toast ? "oops" : mood); }
+
+static void toast_gone(lv_timer_t *t)
+{
+	(void)t;
+	if (toast) lv_obj_delete(toast);
+	toast = NULL;
+	toast_timer = NULL; /* a timer of one run: LVGL deletes it */
+	show_mood();
+}
+
+void ui_toast(const char *text)
+{
+	if (!text || !text[0]) return;
+	lock();
+	if (ota_on) {
+		unlock();
+		return;
+	}
+	if (toast_timer) lv_timer_delete(toast_timer);
+	if (toast) lv_obj_delete(toast);
+	toast = lv_label_create(lv_layer_top());
+	lv_label_set_text(toast, text);
+	lv_label_set_long_mode(toast, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_width(toast, 290);
+	lv_obj_set_style_max_height(toast, 3 * lv_font_get_line_height(f_small) + 20, 0);
+	lv_obj_set_style_text_font(toast, f_small, 0);
+	lv_obj_set_style_text_color(toast, lv_color_hex(C_TEXT), 0);
+	lv_obj_set_style_text_align(toast, LV_TEXT_ALIGN_CENTER, 0);
+	lv_obj_set_style_bg_color(toast, lv_color_hex(C_FAINT), 0);
+	lv_obj_set_style_bg_opa(toast, LV_OPA_COVER, 0);
+	lv_obj_set_style_radius(toast, 18, 0);
+	lv_obj_set_style_pad_hor(toast, 14, 0);
+	lv_obj_set_style_pad_ver(toast, 10, 0);
+	lv_obj_remove_flag(toast, LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_align(toast, LV_ALIGN_BOTTOM_MID, 0, ask.id[0] ? -150 : -42); /* over the ask's buttons, not on them */
+	toast_timer = lv_timer_create(toast_gone, 2500 + 40 * (uint32_t)strlen(text), NULL);
+	lv_timer_set_repeat_count(toast_timer, 1);
+	show_mood();
+	unlock();
+}
+
+void ui_mood(const char *name)
+{
+	lock();
+	mood = name;
+	show_mood();
+	unlock();
+}
+
+void ui_busy(bool on)
+{
+	lock();
+	busy = on;
+	unlock();
+}
+
+void ui_voice(bool on)
+{
+	lock();
+	if (on != voice_on) {
+		voice_on = on;
+		if (on && lv_screen_active() == chat_scr) set_home(true);
+		show_mood();
+	}
+	unlock();
+}
 
 /* ---------- swipe from the left edge: back ---------- */
 

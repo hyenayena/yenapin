@@ -36,6 +36,11 @@ typedef enum {
 	EV_OTA_FAIL,         /* data: reason */
 	EV_BATTERY,          /* i: battery_pack() */
 	EV_BUTTON,           /* the top key (PWR) */
+	EV_TALK,             /* the lower key (BOOT): i 1 pressed, 0 let go */
+	EV_REC_DONE,         /* the recording is over and sent; i: 1 when the microphone did not start */
+	EV_SPEECH,           /* i: 1 the speaker speaks, 0 it fell silent */
+	EV_UI_VOLUME,        /* i: percent */
+	EV_UI_KB_UK,         /* i: 1 the keyboard writes messages in Ukrainian */
 	EV_UI_EMOTION,       /* data: name picked on the emotions page */
 	EV_UI_DARK,          /* the screen has gone dark: time to sleep */
 } app_event_type_t;

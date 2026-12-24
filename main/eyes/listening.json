@@ -1,0 +1,13 @@
+{
+	"v": 1,
+	"name": "listening",
+	"color": "#ffffff",
+	"blink": [4, 8],
+	"wander": 0.05,
+	"bounce": 0.55,
+	"loop": 2.8,
+	"keys": [
+		{"t": 0, "w": 124, "h": 140, "r": 1, "gap": 160, "gy": -0.05, "pupil": 0.58, "shine": 1, "taper": -0.06, "hroll": 5},
+		{"t": 1.4, "w": 126, "h": 144, "r": 1, "gap": 160, "gy": -0.05, "pupil": 0.62, "shine": 1, "taper": -0.06, "hroll": 6, "y": -5}
+	]
+}

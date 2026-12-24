@@ -1,0 +1,17 @@
+{
+	"v": 1,
+	"name": "thinking",
+	"color": "#ffffff",
+	"blink": [2.5, 5],
+	"wander": 0.1,
+	"bounce": 0.3,
+	"mark": "...",
+	"markcolor": "#ffb020",
+	"loop": 4,
+	"keys": [
+		{"t": 0, "w": 114, "h": 108, "r": 1, "gap": 156, "gx": 0.6, "gy": -0.75, "pupil": 0.42, "shine": 0.9, "top": 0.05, "lidasym": 0.08, "hroll": 5},
+		{"t": 1.6, "w": 114, "h": 108, "r": 1, "gap": 156, "gx": 0.6, "gy": -0.75, "pupil": 0.42, "shine": 0.9, "top": 0.05, "lidasym": 0.08, "hroll": 5, "y": -5},
+		{"t": 2, "w": 114, "h": 108, "r": 1, "gap": 156, "gx": -0.6, "gy": -0.75, "pupil": 0.42, "shine": 0.9, "top": 0.05, "lidasym": -0.08, "hroll": -5},
+		{"t": 3.6, "w": 114, "h": 108, "r": 1, "gap": 156, "gx": -0.6, "gy": -0.75, "pupil": 0.42, "shine": 0.9, "top": 0.05, "lidasym": -0.08, "hroll": -5, "y": -5}
+	]
+}

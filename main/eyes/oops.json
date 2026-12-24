@@ -1,0 +1,13 @@
+{
+	"v": 1,
+	"name": "oops",
+	"color": "#ffffff",
+	"blink": [1.5, 3],
+	"wander": 0.1,
+	"bounce": 0.4,
+	"loop": 2.4,
+	"keys": [
+		{"t": 0, "w": 108, "h": 104, "r": 1, "gap": 150, "gy": 0.35, "pupil": 0.4, "shine": 0.9, "top": 0.2, "tilt": -16, "hroll": -4, "y": -14},
+		{"t": 1.2, "w": 108, "h": 104, "r": 1, "gap": 150, "gx": 0.3, "gy": 0.35, "pupil": 0.4, "shine": 0.9, "top": 0.2, "tilt": -18, "hroll": 4, "y": -10}
+	]
+}

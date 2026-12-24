@@ -1,0 +1,16 @@
+{
+	"v": 1,
+	"name": "speaking",
+	"color": "#ffffff",
+	"blink": [2, 4],
+	"wander": 0.35,
+	"bounce": 0.6,
+	"loop": 1.8,
+	"keys": [
+		{"t": 0, "w": 118, "h": 120, "r": 1, "gap": 156, "pupil": 0.5, "shine": 1, "bottom": 0.14},
+		{"t": 0.3, "w": 122, "h": 110, "r": 1, "gap": 156, "pupil": 0.5, "shine": 1, "bottom": 0.18, "y": 6},
+		{"t": 0.6, "w": 116, "h": 126, "r": 1, "gap": 156, "pupil": 0.5, "shine": 1, "bottom": 0.1, "y": -6, "hroll": 2},
+		{"t": 1, "w": 121, "h": 112, "r": 1, "gap": 156, "pupil": 0.5, "shine": 1, "bottom": 0.18, "y": 5},
+		{"t": 1.4, "w": 117, "h": 124, "r": 1, "gap": 156, "pupil": 0.5, "shine": 1, "bottom": 0.12, "y": -5, "hroll": -2}
+	]
+}

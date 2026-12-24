@@ -81,7 +81,7 @@ void ui_pairing(const char *code, const char *server);
 void ui_fps(int fps);
 /* Debug mode: a frame counter at the top, green like an old terminal; set in the menu. */
 void ui_debug(bool on);
-void ui_menu(const char *fw, int brightness, int screen_off, int fps);
+void ui_menu(const char *fw, int brightness, int volume, int screen_off, int fps);
 /* The battery on the chat screen (a can with the percent inside, a bolt while on power) and in the menu. */
 void ui_battery(battery_t b);
 /* What the battery lasts, on the home's battery page. */
@@ -112,6 +112,18 @@ void ui_ask_other(const char *text);
 void ui_ask_resume(void);
 void ui_ask_close(const char *id);
 bool ui_ask_open(void);
+bool ui_ask_is_question(void);
+
+/* Yena has voice: the chat is only the eyes (its screen never shows, the keyboard is not offered). */
+void ui_voice(bool on);
+/* What the talk is doing, shown by the eyes: "listening", "thinking", "speaking"; NULL the chosen emotion. */
+void ui_mood(const char *name);
+/* While a talk is under way the screen does not go dark. */
+void ui_busy(bool on);
+/* A short line over everything that goes by itself; with voice the eyes make a face too. */
+void ui_toast(const char *text);
+/* The keyboard writes messages in Ukrainian; its key for the other language posts EV_UI_KB_UK. */
+void ui_kb_uk(bool on);
 
 /* What the pizza box on the home's update page shows when it opens (after EV_UI_UPDATE_CHECK). */
 typedef enum {

@@ -22,6 +22,8 @@
 #include "eyes.h"
 #include "power.h"
 #include "plog.h"
+#include "audio.h"
+#include "talk_key.h"
 
 static const char *TAG = "app";
 
@@ -70,6 +72,40 @@ static bool sleep_wanted = false; /* the screen went dark; the pin sleeps as soo
 #define OTA_FAIL_SHOW_MS 4000
 /* An update downloads: the pin takes no input and runs nothing else; it ends in a restart, failed or not. */
 static bool updating = false;
+
+/* ---------- talking: state ---------- */
+
+/* What yena can do about voice (its `voice` message), kept over restarts so a woken pin shows the right chat at once. */
+typedef enum {
+	VOICE_NONE, /* no voice module: the chat is written on the keyboard */
+	VOICE_ON,   /* the chat is only the eyes */
+	VOICE_OFF,  /* there is a module, but it cannot work now (voice_why): still only the eyes */
+} voice_t;
+static voice_t voice;
+static char voice_why[164];
+static bool voice_told; /* on this connection; a yena that cannot do voice sends no `voice` */
+static int volume;
+
+static struct {
+	bool held;       /* the lower key is down for a recording */
+	bool recording;  /* until the recording is all sent */
+	bool drop;       /* a tap: the recording is not wanted */
+	bool hushed;     /* the press silenced a speech */
+	bool answer;     /* for the open question, not for the chat */
+	bool hearing;    /* yena turns the recording into text */
+	bool turn;       /* the chat works on what was said */
+	bool speaking;
+	int64_t since;   /* the last step of all that, µs */
+	int64_t news;    /* the last message from yena */
+	int64_t down_at;
+} talk;
+
+/* A shorter press is a tap: it silences the speech, or stops the answer being written. */
+#define TAP_US (300 * 1000)
+/* An answer that takes longer no longer keeps the screen on; the pin stays up, dark, and lights up when it speaks. */
+#define TALK_LIT_US (3LL * 60 * 1000000)
+/* Without a message from yena for this long (an ask nobody answers, say) the answer is no longer waited for. */
+#define TALK_WAIT_US (30LL * 60 * 1000000)
 
 char *app_strdup(const char *s)
 {
@@ -138,6 +174,128 @@ static bool fw_path_ok(const char *p)
 	for (const char *c = p + sizeof(prefix) - 1; *c; c++)
 		if (!((*c >= '0' && *c <= '9') || (*c >= 'a' && *c <= 'f'))) return false;
 	return true;
+}
+
+/* ---------- talking ---------- */
+
+static void send_rec(bool on, bool cancel)
+{
+	cJSON *j = cJSON_CreateObject();
+	cJSON_AddStringToObject(j, "t", "rec");
+	cJSON_AddBoolToObject(j, "on", on);
+	if (on && talk.answer) cJSON_AddTrueToObject(j, "answer");
+	if (cancel) cJSON_AddTrueToObject(j, "cancel");
+	if (!link_send(j)) ESP_LOGW(TAG, "rec: not sent");
+	cJSON_Delete(j);
+}
+
+/* The eyes and the screen follow the talk; after every event. */
+static void show_talk(void)
+{
+	int64_t now = esp_timer_get_time();
+	bool lit = now - talk.since <= TALK_LIT_US;
+	if (!lit) talk.hearing = false;
+	if (now - (talk.news > talk.since ? talk.news : talk.since) > TALK_WAIT_US) talk.turn = false;
+	bool waits = talk.hearing || talk.turn;
+	ui_mood(talk.held ? "listening" : talk.speaking ? "speaking" : waits || (voice != VOICE_NONE && online && chat_state == CHAT_RUNNING) ? "thinking" : NULL);
+	ui_busy(talk.held || talk.speaking || (waits && lit));
+}
+
+static bool talking(void) { return talk.held || talk.recording || talk.speaking || talk.hearing || talk.turn; }
+
+static void end_talk(void)
+{
+	if (talk.recording) audio_rec_stop();
+	audio_hush();
+	talk.held = talk.hearing = talk.turn = false;
+	talk.drop = true;
+}
+
+static void set_voice(voice_t v, const char *why)
+{
+	strlcpy(voice_why, why, sizeof(voice_why));
+	if (v == voice) return;
+	if ((v == VOICE_NONE) != (voice == VOICE_NONE)) store_set_i32("voice", v != VOICE_NONE);
+	voice = v;
+	ui_voice(v != VOICE_NONE);
+	if (v != VOICE_ON) end_talk();
+}
+
+static void show_main(void);
+
+static void talk_down(void)
+{
+	ui_wake();
+	if (talk.recording) return; /* the last one still goes out */
+	if (screen == S_MENU || screen == S_EYES) show_main();
+	if (screen != S_CHAT && screen != S_LINK && screen != S_WIFI_JOIN) return; /* something is being set up */
+	if (!online) {
+		ui_toast("Not connected to Yena yet");
+		return;
+	}
+	if (voice != VOICE_ON) {
+		ui_toast(voice == VOICE_NONE ? "To talk, install the voice module in Yena" : voice_why);
+		return;
+	}
+	if (ui_ask_open() && !ui_ask_is_question()) {
+		ui_toast("Allow or deny first");
+		return;
+	}
+	talk.answer = ui_ask_open();
+	talk.hushed = talk.speaking;
+	talk.held = talk.recording = true;
+	talk.drop = false;
+	talk.hearing = false;
+	talk.down_at = talk.since = esp_timer_get_time();
+	send_rec(true, false); /* silences the speech on yena's side too */
+	audio_rec_start();
+}
+
+static void talk_up(void)
+{
+	if (!talk.held) return;
+	talk.held = false;
+	talk.drop = talk.drop || esp_timer_get_time() - talk.down_at < TAP_US;
+	if (!talk.drop) talk.hearing = true;
+	talk.since = esp_timer_get_time();
+	audio_rec_stop();
+}
+
+/* All of the recording is sent (EV_REC_DONE); also at its longest, with the key still held. */
+static void rec_done(bool failed)
+{
+	bool tap = talk.drop && !talk.held;
+	if (talk.held) {
+		talk.held = false;
+		talk.hearing = !failed;
+	}
+	talk.recording = false;
+	if (!online) {
+		talk.hearing = false;
+		return;
+	}
+	send_rec(false, talk.drop || failed);
+	if (failed) {
+		talk.hearing = false;
+		ui_toast("The microphone does not work");
+	} else if (tap && !talk.hushed) {
+		if (chat_state == CHAT_RUNNING && !talk.answer) {
+			send_simple("stop");
+			ui_toast("Stopped");
+		} else ui_toast("Hold the key while you speak");
+	}
+}
+
+static void on_heard(const char *text)
+{
+	if (!talk.hearing) return;
+	talk.hearing = false;
+	talk.since = esp_timer_get_time();
+	if (!text[0]) {
+		if (!talk.drop) ui_toast("Nothing was heard");
+	} else if (talk.answer) {
+		if (ui_ask_is_question()) ui_ask_other(text);
+	} else talk.turn = true;
 }
 
 /* ---------- screens ---------- */
@@ -255,8 +413,8 @@ static void maybe_sleep(void)
 		return;
 	}
 	/* An update downloads or waits for yena to confirm it (a restart before that rolls it back); a pairing code is
-	 * being typed into yena: these keep the pin up, dark, until they end. */
-	if (screen == S_OTA || ota_running() || ota_pending() || screen == S_PAIRING) return;
+	 * being typed into yena; a talk is under way: these keep the pin up, dark, until they end. */
+	if (screen == S_OTA || ota_running() || ota_pending() || screen == S_PAIRING || talking()) return;
 	ESP_LOGI(TAG, "idle: sleeping");
 	link_stop();
 	power_sleep();
@@ -277,8 +435,15 @@ static void go_empty(const battery_t *b)
 
 static void on_message(cJSON *j)
 {
+	talk.news = esp_timer_get_time();
 	const char *t = jstr(j, "t");
-	if (strcmp(t, "ready") == 0) {
+	if (strcmp(t, "voice") == 0) {
+		const char *m = jstr(j, "mode");
+		voice_told = true;
+		set_voice(strcmp(m, "on") == 0 ? VOICE_ON : strcmp(m, "off") == 0 ? VOICE_OFF : VOICE_NONE, jstr(j, "why"));
+	} else if (strcmp(t, "heard") == 0) {
+		on_heard(jstr(j, "x"));
+	} else if (strcmp(t, "ready") == 0) {
 		const cJSON *dbg = cJSON_GetObjectItemCaseSensitive(j, "debug");
 		if (cJSON_IsBool(dbg)) app_post(EV_UI_DEBUG, cJSON_IsTrue(dbg), NULL);
 		if (cJSON_IsTrue(cJSON_GetObjectItemCaseSensitive(j, "logs"))) {
@@ -293,10 +458,14 @@ static void on_message(cJSON *j)
 		}
 	} else if (strcmp(t, "chat") == 0) {
 		const char *st = jstr(j, "state");
+		chat_state_t was = chat_state;
 		chat_state = strcmp(st, "running") == 0 ? CHAT_RUNNING : strcmp(st, "idle") == 0 ? CHAT_IDLE : CHAT_NONE;
+		if (was == CHAT_RUNNING && chat_state != CHAT_RUNNING) talk.turn = false;
 		const cJSON *title = cJSON_GetObjectItemCaseSensitive(j, "title");
 		ui_chat_state(chat_state, cJSON_IsString(title) ? title->valuestring : NULL, online);
 	} else if (strcmp(t, "history") == 0) {
+		/* it comes before the chat, or never */
+		if (!voice_told) set_voice(VOICE_NONE, "");
 		ui_chat_clear();
 		const cJSON *it;
 		cJSON_ArrayForEach(it, cJSON_GetObjectItemCaseSensitive(j, "items"))
@@ -318,6 +487,9 @@ static void on_message(cJSON *j)
 		drop_ask(jstr(j, "id"));
 	} else if (strcmp(t, "err") == 0) {
 		ESP_LOGI(TAG, "%s", jstr(j, "x"));
+		/* the reason came: the empty `heard` after it adds nothing */
+		if (talk.hearing) talk.drop = true;
+		ui_toast(jstr(j, "x"));
 	} else if (strcmp(t, "emotion") == 0) {
 		/* An emotion from Yena's editor (new or changed); the one chosen on the pin keeps playing. */
 		ui_eyes_define(cJSON_GetObjectItemCaseSensitive(j, "e"));
@@ -367,7 +539,9 @@ static void on_link_state(link_state_t st, char *text)
 		ESP_LOGI(TAG, "Paired with Yena");
 		break;
 	case LINK_ONLINE:
+		audio_new_link();
 		online = true;
+		voice_told = false;
 		ota_confirm();
 		send_simple("sync");
 		if (update.box_wait) {
@@ -378,7 +552,9 @@ static void on_link_state(link_state_t st, char *text)
 		else ui_chat_state(chat_state, NULL, true);
 		break;
 	case LINK_OFFLINE:
+		if (talk.held || talk.hearing || talk.turn) ui_toast("The connection to Yena was lost");
 		online = false;
+		end_talk();
 		drop_all_asks();
 		ui_chat_state(chat_state, NULL, false);
 		if (screen == S_LINK || screen == S_PAIRING) show_main();
@@ -435,6 +611,7 @@ static void on_text_done(text_purpose_t purpose, char *text)
 			if (!link_send(j)) {
 				draft = app_strdup(text);
 				ESP_LOGI(TAG, "Not connected; the message is kept");
+				ui_toast("Not connected; the message is kept");
 			}
 			cJSON_Delete(j);
 		}
@@ -470,7 +647,7 @@ static void on_menu(menu_item_t item)
 	switch (item) {
 	case MENU_OPEN:
 		screen = S_MENU;
-		ui_menu(fw(), brightness, screen_off, fps);
+		ui_menu(fw(), brightness, volume, screen_off, fps);
 		break;
 	case MENU_BACK:
 	case MENU_CHAT:
@@ -507,6 +684,7 @@ static void start_update(const char *url)
 	updating = true;
 	screen = S_OTA;
 	esp_timer_stop(retry_timer);
+	end_talk();
 	link_stop();
 	online = false;
 	drop_all_asks();
@@ -620,6 +798,25 @@ static void handle(app_event_t *ev)
 		if (ev->i == 1) ui_text(TEXT_ANSWER, "Your answer", "", false);
 		else ui_text(TEXT_MESSAGE, "Message to Yena", draft, false);
 		break;
+	case EV_UI_VOLUME:
+		volume = ev->i;
+		store_set_i32("volume", volume);
+		audio_volume(volume);
+		break;
+	case EV_UI_KB_UK:
+		store_set_i32("kbuk", ev->i);
+		break;
+	case EV_TALK:
+		if (ev->i) talk_down();
+		else talk_up();
+		break;
+	case EV_REC_DONE:
+		rec_done(ev->i != 0);
+		break;
+	case EV_SPEECH:
+		talk.speaking = ev->i != 0;
+		talk.since = esp_timer_get_time();
+		break;
 	case EV_UI_STOP:
 		send_simple("stop");
 		break;
@@ -684,6 +881,7 @@ static void handle(app_event_t *ev)
 		break;
 	case EV_WIFI_DOWN:
 		online = false;
+		end_talk();
 		link_stop();
 		drop_all_asks();
 		ui_chat_state(chat_state, NULL, false);
@@ -708,7 +906,7 @@ static void handle(app_event_t *ev)
 		ui_ota(ev->i);
 		break;
 	case EV_BUTTON:
-		/* The top key (PWR); the lower one (BOOT) has no function yet. */
+		/* The top key (PWR); the lower one (BOOT) is EV_TALK. */
 		ui_button();
 		break;
 	case EV_BATTERY: {
@@ -733,6 +931,7 @@ static void handle(app_event_t *ev)
 	free(ev->data);
 	ui_wifi_state(wifi_is_up() ? WIFI_UI_UP : have_net ? WIFI_UI_JOINING : WIFI_UI_OFF, wifi_ssid());
 	show_yena();
+	show_talk();
 }
 
 void app_main(void)
@@ -762,6 +961,12 @@ void app_main(void)
 	fps = store_get_i32("fps", FPS_DEFAULT);
 	ui_fps(fps);
 	ui_debug(store_get_i32("debug", 0) != 0);
+	/* until yena says it is on, the key tells why it cannot be used */
+	voice = store_get_i32("voice", 0) ? VOICE_OFF : VOICE_NONE;
+	ui_voice(voice != VOICE_NONE);
+	ui_kb_uk(store_get_i32("kbuk", 1) != 0);
+	volume = store_get_i32("volume", 70);
+	audio_init(volume);
 	char em[EYES_NAME + 1];
 	if (store_get_str("emote", em, sizeof(em))) ui_eyes_play(em);
 	ui_start();
@@ -771,6 +976,7 @@ void app_main(void)
 	esp_timer_create(&t, &retry_timer);
 	link_init();
 	wifi_init();
+	talk_key_init();
 	ESP_LOGI(TAG, "yenapin %s (reset %d, wake causes 0x%lx)", fw(), esp_reset_reason(), (unsigned long)esp_sleep_get_wakeup_causes());
 
 	ui_wifi_state(have_net ? WIFI_UI_JOINING : WIFI_UI_OFF, NULL);
@@ -785,7 +991,11 @@ void app_main(void)
 
 	app_event_t ev;
 	for (;;) {
-		if (xQueueReceive(queue, &ev, portMAX_DELAY) != pdTRUE) continue;
+		if (xQueueReceive(queue, &ev, pdMS_TO_TICKS(10000)) != pdTRUE) {
+			show_talk(); /* a talk without news from yena ends by time */
+			if (sleep_wanted) maybe_sleep();
+			continue;
+		}
 		handle(&ev);
 		if (sleep_wanted) maybe_sleep();
 	}

@@ -30,7 +30,7 @@
 #define PKEY_IRQS 0x0F
 
 /* The top key is the PMIC's power key (PWR); the board also brings it to GPIO3, high while it is pressed, so the pin
- * sees it without asking the PMIC and can wake on it. The lower key (BOOT, GPIO0) has no function. */
+ * sees it without asking the PMIC and can wake on it. The lower key (BOOT, GPIO0): talk_key.c. */
 #define KEY_GPIO GPIO_NUM_3
 #define DEBOUNCE_MS 25
 #define POLL_MS 15000

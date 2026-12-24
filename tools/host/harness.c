@@ -155,7 +155,7 @@ int main(void)
 	run(200);
 	printf("wifi tap: %s, home %d\n", nev > before && evs[nev - 1].t == EV_UI_MENU && evs[nev - 1].i == MENU_WIFI ? "opens networks" : "NOTHING", ui_home_active());
 	/* the app answers with the screen: it comes out of the dark, then the eyes come down from the top */
-	ui_menu("0.2.0", 60, 90, 30); run(90); shot("dive_menu1"); run(150); shot("dive_menu2"); run(180); shot("dive_menu3");
+	ui_menu("0.2.0", 60, 70, 90, 30); run(90); shot("dive_menu1"); run(150); shot("dive_menu2"); run(180); shot("dive_menu3");
 	run(700); shot("dive_menu4");
 	ui_home(true); run(300); step("home again");
 	/* a short quick flick (60 px in two samples) turns the page too */
@@ -247,7 +247,7 @@ int main(void)
 	ui_chat_show(); run(500);
 	step("status storm");
 	ui_chat_add(true, "hello 😀"); ui_chat_add(false, "hi there"); ui_chat_delta("writing"); run(300); shot("chat");
-	ui_menu("0.2.0", 60, 90, 30); run(300); shot("menu"); step("menu");
+	ui_menu("0.2.0", 60, 70, 90, 30); run(300); shot("menu"); step("menu");
 	{ /* the menu scrolled to its choice rows */
 		lv_obj_t *scr = lv_screen_active(); lv_obj_t *l = lv_obj_get_child(scr, 0);
 		for (uint32_t i = 0; i < lv_obj_get_child_count(scr); i++) if (lv_obj_get_child_count(lv_obj_get_child(scr, i)) > 5) l = lv_obj_get_child(scr, i);
@@ -268,6 +268,47 @@ int main(void)
 	printf("home after idle: %d\n", ui_home_active());
 	tx = 200; ty = 300; run(100); tx = -1; run(500);
 	step("wake");
+	/* The Ukrainian keyboard: a letter with one-time shift, the last key of a row, the other language and back. */
+	ui_kb_uk(true); ui_home(false); run(100);
+	tx = 155; ty = 333; run(60); tx = -1; run(300); /* the confirmation left open above */
+	ui_text(TEXT_MESSAGE, "Message", "", false); run(800); shot("kb_uk");
+	tx = 60; ty = 285; run(60); tx = -1; run(200); shot("kb_uk_upper");
+	tx = 233; ty = 285; run(60); shot("kb_uk_preview"); tx = -1; run(200); shot("kb_uk_typed");
+	tx = 130; ty = 345; run(60); tx = -1; run(200); shot("kb_en");
+	tx = 140; ty = 345; run(60); tx = -1; run(200); shot("kb_uk_again");
+	tx = 75; ty = 345; run(60); tx = -1; run(200); shot("kb_num"); step("ukrainian keyboard");
+	ui_chat_show(); run(500);
+	/* Talking: with voice the chat screen never shows, whatever leads to it. */
+	ui_home(false); run(300); printf("chat before voice: home %d\n", ui_home_active());
+	ui_voice(true); run(600); shot("voice_idle"); printf("voice on: home %d\n", ui_home_active());
+	ui_button(); run(300); printf("voice, key: home %d\n", ui_home_active());
+	ui_menu("0.6.0", 60, 70, 90, 30); run(200); ui_home(false); run(300); shot("voice_menu"); printf("voice, menu: home %d\n", ui_home_active());
+	ui_chat_show(); run(300); printf("voice, back: home %d\n", ui_home_active());
+	ui_busy(true);
+	const char *moods[] = {"listening", "thinking", "speaking"};
+	for (int m = 0; m < 3; m++) for (int k = 0; k < 2; k++) {
+		char nm[40];
+		if (!k) ui_mood(moods[m]);
+		run(1300);
+		snprintf(nm, sizeof nm, "voice_%s_%d", moods[m], k);
+		shot(nm);
+	}
+	for (int i = 0; i < 400; i++) run(250);
+	shot("voice_busy"); printf("current emotion: %s\n", eyes_current());
+	ui_busy(false);
+	ui_mood(NULL);
+	ui_toast("The voice service is not ready: run yena voice setup to download its models"); run(1200); shot("voice_toast");
+	ui_toast("Nothing was heard"); run(500); shot("voice_toast_short"); run(5000); shot("voice_after_toast"); step("toasts");
+	{
+		cJSON *q = cJSON_Parse("[{\"q\":\"Який колір?\",\"h\":\"Колір\",\"o\":[{\"l\":\"Синій\"},{\"l\":\"Жовтий\"}]}]");
+		ui_ask_question("q1", q); cJSON_Delete(q); run(800); shot("voice_question");
+		printf("question: open %d, question %d\n", ui_ask_open(), ui_ask_is_question());
+		ui_mood("listening"); run(800); shot("voice_question_listening"); ui_mood(NULL);
+		ui_ask_other("Зелений"); run(500); shot("voice_question_said");
+		ui_ask_close("q1"); run(500); printf("answered: home %d\n", ui_home_active());
+	}
+	ui_ask_tool("t1", "Bash", "rm -rf build", "d"); run(600); ui_toast("Allow or deny first"); run(300); shot("voice_ask"); ui_ask_close("t1"); run(3500);
+	ui_voice(false); run(300); ui_home(false); run(300); shot("voice_off_chat"); printf("voice gone: home %d\n", ui_home_active()); step("voice");
 	ui_ota(0); run(300); shot("ota_0");
 	for (int p = 1; p <= 55; p++) { ui_ota(p); run(30); }
 	run(400); shot("ota_55"); step("ota");
