@@ -272,10 +272,11 @@ static plane_t plane(const prop_t *p, float nx, float ny, float nz, float px, fl
 /* The camera is on the outer side of it: the piece shows its front. */
 static bool seen(const plane_t *pl) { return pl->mz * FOCAL - pl->d > 0; }
 
-/* The depth where the ray through the pixel's centre (sx, sy) meets the plane. */
+/* The depth where the ray through the pixel's centre (sx, sy) meets the plane (the picture is `scale` times as big as
+ * the camera's, project3()). */
 static float depth_at(const prop_t *p, const plane_t *pl, float sx, float sy)
 {
-	float g = (pl->mx * (sx - p->cx) + pl->my * (sy - p->cy)) / FOCAL;
+	float g = (pl->mx * (sx - p->cx) + pl->my * (sy - p->cy)) / (FOCAL * p->scale);
 	float den = pl->mz - g;
 	if (fabsf(den) < 1e-3f) den = den < 0 ? -1e-3f : 1e-3f;
 	return (pl->d - g * FOCAL) / den;
@@ -383,7 +384,8 @@ static void add(const prop_pt_t *v, int n, const int *ends, int nc, uint16_t c, 
 	float z0 = key(depth_at(cur_prop, pl, x0, y0)), z1 = key(depth_at(cur_prop, pl, x1, y1)), z2 = key(depth_at(cur_prop, pl, x2, y2));
 	float det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
 	/* a polygon seen nearly edge-on is a sliver: its three points nearly on a line give a slope that is all noise (a
-	 * wall of the outline came out in front of the face); a sliver is too thin to need one */
+	 * wall of the outline came out in front of the face); a sliver needs only the slope along its length (without it
+	 * the ends of a face seen edge-on came out in front of what stands on it) */
 	float A = 0, B = 0;
 	if (fabsf(det) > 40) {
 		A = ((z1 - z0) * (y2 - y0) - (z2 - z0) * (y1 - y0)) / det;
@@ -391,7 +393,11 @@ static void add(const prop_pt_t *v, int n, const int *ends, int nc, uint16_t c, 
 		A = LV_CLAMP(-200.0f, A, 200.0f);
 		B = LV_CLAMP(-200.0f, B, 200.0f);
 	} else {
-		z0 = (z0 + z1 + z2) / 3;
+		float len2 = ux * ux + uy * uy;
+		if (len2 > 1) {
+			A = LV_CLAMP(-200.0f, (z1 - z0) * ux / len2, 200.0f);
+			B = LV_CLAMP(-200.0f, (z1 - z0) * uy / len2, 200.0f);
+		}
 	}
 	const float S = ZQ * 256;
 	it->xr = (int16_t)x0;

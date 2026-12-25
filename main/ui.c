@@ -2426,13 +2426,14 @@ static void build_wifi_page(void)
  * whichever way it has turned. Parts 0..4 are the paw (the palm, the toes), 5 the big pad, 6 + i the pad of toe i,
  * from left to right. */
 static const prop_paint_t PAW_FUR = {0x3A1E00, 0xFFC233, 0xE58A10, 0x9A5006, 0xFFF6CF};
-/* lit: dark pads; unlit: only a trace of them in the fur */
-static const prop_paint_t PAD_LIT = {0x160A05, 0x44291D, 0x331E15, 0x23140D, 0xC9A58C};
-static const prop_paint_t PAD_UNLIT = {0xC98A1E, 0xF3B838, 0xD9901A, 0x9A5E0C, 0xFFDC85};
+/* lit: dark pads; unlit: only a trace of them in the fur. No outline of their own: on a pad this small,
+ * turned, it ran as one more line between the face and the side. */
+static const prop_paint_t PAD_LIT = {0x3A2318, 0x3A2318, 0x331E15, 0x2A1811, 0xC9A58C};
+static const prop_paint_t PAD_UNLIT = {0xE09A22, 0xE09A22, 0xD28C18, 0xB87410, 0xFFDC85};
 #define PAW_W 264
 #define PAW_H 252
 #define PAW_DEPTH 24
-#define PAW_BULGE 7 /* the pads stand out this far */
+#define PAW_BULGE 4 /* the pads stand out this far */
 #define PAW_PAD 5   /* the part of the big pad; the toes' after it */
 static prop_t *paw_prop;
 static int yena_lit = -2, yena_shown = -2;
@@ -2455,7 +2456,7 @@ static void paw_build_prop(lv_obj_t *parent)
 	static const float P[5][5] = {
 		{0, 42, 68, 54, 0}, {-83, -8, 25, 33, -24}, {-33, -58, 27, 38, -8}, {33, -58, 27, 38, 8}, {83, -8, 25, 33, 24},
 	};
-	const float O = 5, PO = 3; /* outlines */
+	const float O = 5, PO = 2; /* the paw's outline; the pads a little bigger than k */
 	paw_prop = prop_create(parent, PAW_W, PAW_H, PAW_DEPTH);
 	if (!paw_prop) return;
 	prop_poly_t *sh = shapes3();
@@ -2469,8 +2470,8 @@ static void paw_build_prop(lv_obj_t *parent)
 	}
 	for (int i = 0; i < 5; i++) {
 		const float *p = P[i], k = 0.64f, lobes = i ? 0 : 0.12f, rx = p[2] * k, ry = p[3] * k;
-		prop_oval(line, p[0], p[1], rx + PO, ry + PO, p[4], lobes);
-		prop_oval(body, p[0], p[1], rx, ry, p[4], lobes);
+		line->n = line->nc = 0; /* no outline: the paw's own goes round them (they stand out less than it does) */
+		prop_oval(body, p[0], p[1], rx + PO, ry + PO, p[4], lobes);
 		/* a spot towards the light (top left) */
 		prop_oval(glint, p[0] - rx * 0.3f, p[1] - ry * 0.42f, rx * 0.24f, ry * 0.16f, -25, 0);
 		int part = prop_add_part(paw_prop, line, body, glint, &PAD_UNLIT);
