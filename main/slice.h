@@ -1,10 +1,9 @@
 #pragma once
 #include "lvgl.h"
 
-/* The update's slice of pizza, in 3D: a thick wedge lying towards the viewer, its tip in front, with a puffy crust,
- * cheese, pepperoni and basil. Bites take it from the tip to the crust; a bite shows the dough inside and the marks of
- * the teeth, and throws crumbs. It is painted only when a bite comes (the update has the pin to itself), into pictures
- * in PSRAM: the internal RAM is the download's. */
+/* The update's slice of pizza, a prop (prop.h) like the paw: a wedge with a thick crust, cheese and pepperoni. Bites
+ * take it from the tip to the crust, with the marks of the teeth and crumbs, and each turns it a little to the other
+ * side. It is painted only then: the update has the pin to itself. All its memory is in PSRAM. */
 #define SLICE_BITES 13
 
 /* NULL when there is no memory: the update goes on without it. */

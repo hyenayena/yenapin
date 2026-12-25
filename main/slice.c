@@ -2,261 +2,189 @@
 #include <string.h>
 #include "esp_heap_caps.h"
 #include "esp_random.h"
+#include "prop.h"
 #include "slice.h"
-#include "misc/cache/instance/lv_image_cache.h"
 
-/* The slice as a map seen from above: for each point its height and what is on top. x right, y towards the viewer, the
- * crust's middle at the top, the tip at the bottom. */
-#define MW 288
-#define MH 290
-#define R 276.0f          /* the tip to the crust's edge */
+/* The slice in the prop's plane: x right, y down, its tip at the bottom, (0, 0) in its middle. */
+#define R 236.0f          /* the tip to the crust's edge */
 #define HALF 0.49f        /* rad, each side */
-#define CRUST 40.0f
-#define TIPX (MW / 2)
-#define TIPY (MH - 6)
-enum { M_NONE, M_CHEESE, M_CRUST, M_PEP, M_BASIL };
-
-/* Seen from above at an angle: the ground's y is shortened by CA, a height rises by SA. */
-#define CA 0.80f
-#define SA 0.60f
-#define HMAX 46
-#define IW MW
-#define IH ((int)(MH * CA + HMAX * SA) + 1)
-
-static uint8_t *hmap, *mmap; /* the heights in quarters, what is there */
-static uint16_t *top;         /* its colour from above, lit */
-static uint16_t *pic;
-static lv_image_dsc_t img;
-static lv_obj_t *obj;
-static int taken;
+#define CRUST 38.0f
+#define TIP_Y 128.0f
+#define OUT 5.0f          /* the outline */
+#define PW 300
+#define PH 300
 
 /* from the tip, degrees off the middle line, radius */
 static const float BITES[SLICE_BITES][3] = {
-	{12, 0, 44}, {58, -14, 36}, {72, 15, 39}, {108, -19, 41}, {116, 9, 43}, {158, -23, 41}, {146, 24, 38}, {166, 1, 43},
-	{198, 20, 44}, {212, -12, 46}, {252, 23, 52}, {252, -24, 56}, {256, 0, 90},
+	{10, 0, 38}, {50, -14, 31}, {62, 15, 33}, {92, -19, 35}, {99, 9, 37}, {135, -23, 35}, {125, 24, 33}, {142, 1, 37},
+	{169, 20, 38}, {181, -12, 39}, {215, 23, 45}, {215, -24, 48}, {219, 0, 90},
 };
 /* all that is nearer to the tip than this is gone after bite i: no leftovers between the bites */
-static const float GONE[SLICE_BITES] = {0, 38, 62, 74, 98, 106, 124, 146, 160, 186, 202, 216, 400};
+static const float GONE[SLICE_BITES] = {0, 32, 53, 63, 84, 90, 106, 125, 137, 159, 173, 185, 400};
+
+static const prop_paint_t DOUGH = {0x4A2508, 0xF6DFAE, 0xE8C488, 0x8A5214, 0xFFF3D8}; /* what a bite shows */
+static const prop_paint_t RIM = {0x4A2508, 0xE8A54B, 0xC77F2A, 0x8A5214, 0xFFE0A8};
+static const prop_paint_t CHEESE = {0x8A5200, 0xFFD54A, 0xE8B020, 0xA87810, 0xFFF6C0};
+static const prop_paint_t PEP = {0x4A0A08, 0xD8332A, 0xA82018, 0x6E120E, 0xFF9A90};
+enum { S_DOUGH, S_RIM, S_CHEESE, S_PEP };
+/* flat with the eyes of the viewer enough to read, turned enough to see how thick it is */
+#define TURN 0.5f
+
+static prop_t *prop;
+static lv_obj_t *root, *rain; /* all of it; the crumbs, over the slice */
+static int taken;
+static prop_poly_t *shape;    /* line, body, glint: filled for one part after another */
 
 typedef struct { float x, y, vx, vy, r; uint32_t c; } crumb_t;
 #define CRUMBS 12
 static crumb_t crumb[CRUMBS];
 static float crumb_t0 = 1;
 
-/* a sine from a table: the slice is painted while the update waits */
-static float sines[256];
-static float wave(float a) { return sines[(int)(a * (256 / (2 * (float)M_PI)) + 65536) & 255]; }
-
-static float noise(float x, float y)
-{
-	return wave(x * 0.13f + 2 * wave(y * 0.07f)) * wave(y * 0.11f + 1.57f + 1.7f * wave(x * 0.05f));
-}
-
 static void polar(float d, float deg, float *x, float *y)
 {
 	float a = deg * (float)M_PI / 180;
-	*x = TIPX + d * sinf(a);
-	*y = TIPY - d * cosf(a);
+	*x = d * sinf(a);
+	*y = TIP_Y - d * cosf(a);
 }
 
-static void bake(void)
+/* ---------- its shapes ----------
+ * Bites come from below, so every shape of the slice is, for each x, what lies between an upper and a lower edge. */
+typedef bool (*span_t)(float x, float *up, float *low);
+
+/* The lower edge of what is left: the cut sides, then the bites, a dent for each tooth. */
+static float left_low(float x)
 {
-	static const float PEP[][3] = {{74, -3, 21}, {128, 16, 23}, {136, -15, 23}, {186, 1, 24}, {204, -21, 22}, {206, 21, 21}};
-	static const float LEAF[][3] = {{104, 1, 0.5f}, {170, 13, 2.2f}, {172, -13, -0.6f}, {222, 9, 1.2f}};
-	for (int y = 0; y < MH; y++) {
-		for (int x = 0; x < MW; x++) {
-			float dx = x - TIPX, dy = TIPY - y;
-			float d = sqrtf(dx * dx + dy * dy), a = atan2f(dx, dy);
-			/* the cut edges are not quite straight, the crust's rim not quite round */
-			float side = (HALF - fabsf(a)) * d + 1.2f * noise(d * 1.7f, a > 0 ? 40 : 90);
-			float rim = R - d + 2.5f * noise(a * 160, 30);
-			float h = 0;
-			int m = M_NONE;
-			if (side > 0 && rim > 0 && d > 4) {
-				float in = rim - CRUST; /* > 0: inside the crust */
-				if (in < 0) {
-					float k = (rim - CRUST / 2) / (CRUST / 2);
-					h = 16 + 28 * sqrtf(fmaxf(0, 1 - k * k)) + 1.4f * noise(x * 1.3f, y * 1.3f);
-					m = M_CRUST;
-				} else {
-					h = 24 + 1.6f * noise(x, y) + 1.0f * noise(x * 2.3f + 50, y * 2.1f) + 5 * expf(-in / 7);
-					m = M_CHEESE;
-				}
-				if (side < 5) h -= (5 - side) * (5 - side) * 0.22f; /* rounded off at the cut */
-				if (m == M_CHEESE) {
-					for (size_t i = 0; i < sizeof(PEP) / sizeof(PEP[0]); i++) {
-						float px, py;
-						polar(PEP[i][0], PEP[i][1], &px, &py);
-						float q = sqrtf((x - px) * (x - px) + (y - py) * (y - py)) / PEP[i][2];
-						if (q < 1) {
-							m = M_PEP;
-							h = 27 + 4 * q * q * q + (q > 0.93f ? -2 : 0); /* a little cup */
-						}
-					}
-					for (size_t i = 0; i < sizeof(LEAF) / sizeof(LEAF[0]); i++) {
-						float px, py, c = cosf(LEAF[i][2]), s = sinf(LEAF[i][2]);
-						polar(LEAF[i][0], LEAF[i][1], &px, &py);
-						float u = ((x - px) * c + (y - py) * s) / 17, v = (-(x - px) * s + (y - py) * c) / 8;
-						float w = 1 - u * u;
-						if (w > 0 && fabsf(v) < w) {
-							m = M_BASIL;
-							h = 31 + 2 * w - 2 * fabsf(v) - (fabsf(v) < 0.12f ? 1.5f : 0);
-						}
-					}
-				}
-			}
-			hmap[y * MW + x] = (uint8_t)LV_CLAMP(0, h * 4, 4 * HMAX); /* quarters */
-			mmap[y * MW + x] = (uint8_t)m;
+	float y = TIP_Y - fabsf(x) / tanf(HALF);
+	for (int k = 0; k < taken; k++) {
+		float bx, by, r = BITES[k][2];
+		polar(BITES[k][0], BITES[k][1], &bx, &by);
+		float d = (x - bx) / r;
+		if (fabsf(d) < 1) y = fminf(y, by - r * sqrtf(1 - d * d) - 9 * fabsf(sinf(asinf(d) * (int)(r / 9) + k)));
+	}
+	float g = taken ? GONE[taken - 1] : 0;
+	if (fabsf(x) < g) y = fminf(y, TIP_Y - sqrtf(g * g - x * x));
+	return y;
+}
+
+/* The arc of radius r round the tip. */
+static float arc(float x, float r) { return fabsf(x) < r ? TIP_Y - sqrtf(r * r - x * x) : TIP_Y; }
+
+static bool dough_span(float x, float *up, float *low)
+{
+	*up = arc(x, R - 3);
+	*low = left_low(x);
+	return *low - *up > 1;
+}
+
+static bool rim_span(float x, float *up, float *low)
+{
+	*up = arc(x, R);
+	*low = fminf(left_low(x), arc(x, R - CRUST));
+	return *low - *up > 1;
+}
+
+static bool cheese_span(float x, float *up, float *low)
+{
+	*up = arc(x, R - CRUST + 6);
+	*low = left_low(x) - 11; /* the dough shows under it at a bite */
+	return *low - *up > 1;
+}
+
+static bool glint_span(float x, float *up, float *low)
+{
+	*up = arc(x, R - 9);
+	*low = arc(x, R - 14);
+	return x > -84 && x < 10 && *low < left_low(x) - 6;
+}
+
+static const float PEPS[][3] = {{66, -3, 18}, {110, 16, 20}, {116, -15, 20}, {158, 1, 21}, {172, -20, 19}, {174, 21, 18}};
+static int pep_i;
+static bool pep_span(float x, float *up, float *low)
+{
+	float px, py, r = PEPS[pep_i][2];
+	polar(PEPS[pep_i][0], PEPS[pep_i][1], &px, &py);
+	float d = r * r - (x - px) * (x - px);
+	if (d <= 0) return false;
+	*up = py - sqrtf(d);
+	*low = fminf(py + sqrtf(d), left_low(x) - 14);
+	return *low - *up > 1;
+}
+
+/* The same grown by g all round. */
+static bool grown(span_t f, float g, float x, float *up, float *low)
+{
+	if (g <= 0) return f(x, up, low);
+	bool any = false;
+	for (int i = -4; i <= 4; i++) {
+		float u = g * i / 4, a, b, h = sqrtf(g * g - u * u);
+		if (!f(x + u, &a, &b)) continue;
+		*up = any ? fminf(*up, a - h) : a - h;
+		*low = any ? fmaxf(*low, b + h) : b + h;
+		any = true;
+	}
+	return any;
+}
+
+/* Adds f from x0 to x1 to a shape, n columns: a contour for each piece of it. */
+static void add(prop_poly_t *o, span_t f, float g, float x0, float x1, int n)
+{
+	float xs[80], up[80], low[80];
+	int m = 0;
+	n = LV_MIN(n, 80);
+	for (int i = 0; i <= n; i++) {
+		float x = x0 + (x1 - x0) * i / (n - 1), a = 0, b = 0;
+		if (i < n && grown(f, g, x, &a, &b)) {
+			xs[m] = x;
+			up[m] = a;
+			low[m++] = b;
+			continue;
 		}
+		if (m > 1 && o->nc < PROP_CONTOURS && o->n + 2 * m <= PROP_PTS) {
+			for (int k = 0; k < m; k++) o->p[o->n++] = (prop_pt_t){xs[k], up[k]};
+			for (int k = m - 1; k >= 0; k--) o->p[o->n++] = (prop_pt_t){xs[k], low[k]};
+			o->ends[o->nc++] = o->n;
+		}
+		m = 0;
 	}
 }
 
-/* Takes bite k out of the map: a round mouthful, a dent for each tooth on its rim. Grows b by what went. */
-static void take(int k, lv_area_t *b)
+static void clear(void)
 {
-	float bx, by, r = BITES[k][2];
-	polar(BITES[k][0], BITES[k][1], &bx, &by);
-	int teeth = (int)(r / 3.2f);
-	for (int y = 0; y < MH; y++) {
-		for (int x = 0; x < MW; x++) {
-			uint8_t *h = &hmap[y * MW + x];
-			if (!*h) continue;
-			float tx = x - TIPX, ty = TIPY - y, dx = x - bx, dy = y - by;
-			float d2 = dx * dx + dy * dy;
-			bool gone = tx * tx + ty * ty < GONE[k] * GONE[k] || d2 < (r - 1) * (r - 1);
-			if (!gone && d2 < (r + 9) * (r + 9))
-				gone = sqrtf(d2) < r + 7 * fabsf(sinf(atan2f(dy, dx) * teeth / 2 + k));
-			if (!gone) continue;
-			*h = 0;
-			b->x1 = LV_MIN(b->x1, x);
-			b->x2 = LV_MAX(b->x2, x);
-			b->y1 = LV_MIN(b->y1, y);
-			b->y2 = LV_MAX(b->y2, y);
-		}
+	for (int i = 0; i < 3; i++) shape[i].n = shape[i].nc = 0;
+}
+
+static void reshape(void)
+{
+	const float w = R * sinf(HALF);
+	static const span_t SPAN[] = {dough_span, rim_span, cheese_span};
+	for (int i = S_DOUGH; i <= S_CHEESE; i++) {
+		clear();
+		add(&shape[0], SPAN[i], i == S_CHEESE ? 3 : OUT, -w - OUT, w + OUT, 78);
+		add(&shape[1], SPAN[i], 0, -w, w, 78);
+		if (i == S_RIM) add(&shape[2], glint_span, 0, -84, 10, 24);
+		prop_shape(prop, i, &shape[0], &shape[1], &shape[2]);
 	}
-}
-
-static uint32_t shade(uint32_t c, float k)
-{
-	int r = (int)((c >> 16) * k), g = (int)((c >> 8 & 255) * k), b = (int)((c & 255) * k);
-	return (uint32_t)LV_MIN(r, 255) << 16 | (uint32_t)LV_MIN(g, 255) << 8 | (uint32_t)LV_MIN(b, 255);
-}
-
-static uint32_t mix(uint32_t a, uint32_t b, float k)
-{
-	k = LV_CLAMP(0, k, 1);
-	uint32_t o = 0;
-	for (int s = 0; s < 24; s += 8) o |= (uint32_t)((a >> s & 255) * (1 - k) + (b >> s & 255) * k) << s;
-	return o;
-}
-
-static float height(int x, int y) { return x < 0 || y < 0 || x >= MW || y >= MH ? 0 : hmap[y * MW + x] * 0.25f; }
-
-/* The colours from above, lit from the upper left. */
-static void light_up(void)
-{
-	for (int y = 0; y < MH; y++) {
-		for (int x = 0; x < MW; x++) {
-			int m = mmap[y * MW + x];
-			if (m == M_NONE) continue;
-			float gx = height(x + 2, y) - height(x - 2, y), gy = height(x, y + 2) - height(x, y - 2);
-			gx = LV_CLAMP(-8, gx, 8);
-			gy = LV_CLAMP(-8, gy, 8);
-			float l = 1 / sqrtf(gx * gx + gy * gy + 16);
-			/* light from the upper left, above */
-			float lit = (0.45f * gx + 0.35f * gy + 0.82f * 4) * l;
-			float k = 0.52f + 0.56f * fmaxf(lit, 0), spec = fmaxf(0, (0.30f * gx - 0.10f * gy + 0.95f * 4) * l);
-			uint32_t c;
-			switch (m) {
-			case M_CRUST:
-				c = mix(0xE9A84C, 0xB86A24, 0.45f + 0.75f * noise(x * 0.9f, y * 1.4f + 20));
-				break;
-			case M_PEP:
-				c = mix(0xD23A2A, 0x9E1F18, noise(x * 4.3f, y * 4.7f) > 0.55f ? 0.7f : 0.1f);
-				break;
-			case M_BASIL:
-				c = 0x3E9B3C;
-				break;
-			default:
-				c = mix(0xFFCB3D, 0xF29A2E, 0.9f * noise(x * 0.8f + 9, y * 0.9f) - 0.25f);
-			}
-			c = shade(c, k);
-			if (m == M_CHEESE || m == M_PEP) c = mix(c, 0xFFFFFF, 0.45f * powf(spec, 60) * (lit > 0.9f ? 1 : 0.4f));
-			top[y * MW + x] = (uint16_t)((c >> 19 & 31) << 11 | (c >> 10 & 63) << 5 | (c >> 3 & 31));
-		}
+	clear();
+	for (pep_i = 0; pep_i < 6; pep_i++) {
+		float px, py, r = PEPS[pep_i][2];
+		polar(PEPS[pep_i][0], PEPS[pep_i][1], &px, &py);
+		add(&shape[0], pep_span, 3, px - r - 2.9f, px + r + 2.9f, 13);
+		add(&shape[1], pep_span, 0, px - r + 0.1f, px + r - 0.1f, 13);
 	}
+	prop_shape(prop, S_PEP, &shape[0], &shape[1], &shape[2]);
 }
 
-/* The colour seen at a point of the picture; 0: nothing there. */
-static uint32_t look(float sx, float sy)
-{
-	int x = (int)sx;
-	/* down along the view: the ray goes away from the viewer as it goes down */
-	for (float z = HMAX; z > 0; z -= 1.0f) {
-		float fy = (sy - (HMAX - z) * SA) / CA;
-		int y = (int)fy;
-		if (y < 0) return 0;
-		if (y >= MH) continue;
-		float h = height(x, y);
-		if (h < z) continue;
-		int m = mmap[y * MW + x];
-		if (h - z > 2.2f) {
-			/* a wall: what is inside, by the height */
-			float n = noise(x * 3.1f, z * 9 + y * 0.6f);
-			uint32_t c;
-			if (m == M_CRUST) c = z < 6 ? 0xC98A3C : h - z < 5 ? 0xD9983F : mix(0xF6DFAE, 0xE3BE7E, n > 0.45f ? 1 : 0);
-			else if (z < 5) c = 0xC4843A;                    /* the baked bottom */
-			else if (z < 16) c = mix(0xF6DFAE, 0xE0BA7A, n > 0.45f ? 1 : 0); /* dough and its pores */
-			else if (z < 19) c = 0xC23A1E;                 /* sauce */
-			else if (m == M_PEP && z > 24) c = 0xA5261C;
-			else c = 0xFFC93C;                               /* cheese */
-			/* how the wall faces: from its neighbours */
-			float g = height(x + 3, y) - height(x - 3, y);
-			return shade(c, 0.86f - LV_CLAMP(-0.16f, g * 0.008f, 0.16f));
-		}
-		uint16_t c = top[y * MW + x];
-		return (uint32_t)(c >> 11) << 19 | (uint32_t)(c >> 5 & 63) << 10 | (uint32_t)(c & 31) << 3;
-	}
-	return 0;
-}
+/* ---------- crumbs ---------- */
 
-/* Paints the picture where the map's area is seen. */
-static void paint(const lv_area_t *m)
+static void rain_cb(lv_event_t *e)
 {
-	int y1 = LV_MAX((int)(m->y1 * CA) - 3, 0), y2 = LV_MIN((int)(m->y2 * CA + HMAX * SA) + 3, IH - 1);
-	int x1 = LV_MAX(m->x1 - 4, 0), x2 = LV_MIN(m->x2 + 4, IW - 1);
-	for (int y = y1; y <= y2; y++) {
-		for (int x = x1; x <= x2; x++) {
-			int r = 0, g = 0, b = 0;
-			/* 2 x 2 samples; a point over nothing is the screen's black */
-			for (int i = 0; i < 4; i++) {
-				uint32_t c = look(x + 0.25f + 0.5f * (i & 1), y + 0.25f + 0.5f * (i >> 1));
-				r += c >> 16;
-				g += c >> 8 & 255;
-				b += c & 255;
-			}
-			pic[y * IW + x] = (uint16_t)((r / 4 >> 3) << 11 | (g / 4 >> 2) << 5 | (b / 4 >> 3));
-		}
-	}
-	lv_image_cache_drop(&img);
-}
-
-static void draw_cb(lv_event_t *e)
-{
+	if (crumb_t0 >= 1) return;
 	lv_layer_t *l = lv_event_get_layer(e);
 	lv_area_t o;
-	lv_obj_get_coords(obj, &o);
-	if (taken < SLICE_BITES) {
-		lv_draw_image_dsc_t d;
-		lv_draw_image_dsc_init(&d);
-		d.src = &img;
-		lv_area_t a = {o.x1, o.y1, o.x1 + IW - 1, o.y1 + IH - 1};
-		lv_draw_image(l, &d, &a);
-	}
-	if (crumb_t0 >= 1) return;
+	lv_obj_get_coords(rain, &o);
 	lv_draw_rect_dsc_t d;
 	lv_draw_rect_dsc_init(&d);
-	d.radius = 2;
+	d.radius = 3;
 	d.bg_opa = (lv_opa_t)(255 * LV_MIN(1, 3 * (1 - crumb_t0)));
 	for (int i = 0; i < CRUMBS; i++) {
 		const crumb_t *c = &crumb[i];
@@ -275,59 +203,58 @@ static void crumbs_cb(void *o, int32_t v)
 
 lv_obj_t *slice_create(lv_obj_t *parent)
 {
-	hmap = heap_caps_malloc(MW * MH, MALLOC_CAP_SPIRAM);
-	mmap = heap_caps_malloc(MW * MH, MALLOC_CAP_SPIRAM);
-	top = heap_caps_malloc(MW * MH * 2, MALLOC_CAP_SPIRAM);
-	pic = heap_caps_malloc(IW * IH * 2, MALLOC_CAP_SPIRAM);
-	if (!hmap || !mmap || !top || !pic) {
-		heap_caps_free(hmap);
-		heap_caps_free(mmap);
-		heap_caps_free(top);
-		heap_caps_free(pic);
-		hmap = mmap = NULL;
-		top = pic = NULL;
-		return NULL;
+	shape = heap_caps_calloc(3, sizeof(prop_poly_t), MALLOC_CAP_SPIRAM);
+	if (!shape) return NULL;
+	root = lv_obj_create(parent);
+	lv_obj_remove_style_all(root);
+	lv_obj_set_size(root, PW, PH);
+	lv_obj_remove_flag(root, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	prop = prop_create(root, PW, PH, 26);
+	if (!prop) {
+		lv_obj_delete(root);
+		return root = NULL;
 	}
-	memset(&img, 0, sizeof(img));
-	img.header.magic = LV_IMAGE_HEADER_MAGIC;
-	img.header.cf = LV_COLOR_FORMAT_RGB565;
-	img.header.w = IW;
-	img.header.h = IH;
-	img.header.stride = IW * 2;
-	img.data = (const uint8_t *)pic;
-	img.data_size = IW * IH * 2;
 	taken = 0;
-	for (int i = 0; i < 256; i++) sines[i] = sinf(i * 2 * (float)M_PI / 256);
-	bake();
-	light_up();
-	paint(&(lv_area_t){0, 0, MW - 1, MH - 1});
-	obj = lv_obj_create(parent);
-	lv_obj_remove_style_all(obj);
-	lv_obj_set_size(obj, IW, IH + 40); /* room for the crumbs to fall */
-	lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-	lv_obj_add_event_cb(obj, draw_cb, LV_EVENT_DRAW_MAIN, NULL);
-	return obj;
+	clear();
+	static const prop_paint_t *const PAINT[] = {&DOUGH, &RIM, &CHEESE, &PEP};
+	for (int i = 0; i < 4; i++) prop_add_part(prop, &shape[0], &shape[1], NULL, PAINT[i]);
+	/* the crust is thicker than the rest, the cheese and the pepperoni lie on the dough */
+	prop_part_place(prop, S_DOUGH, 0, 0, 0, 0, 13);
+	prop_part_depth(prop, S_RIM, 44);
+	prop_part_place(prop, S_RIM, 0, 0, 0, 0, 23);
+	prop_part_depth(prop, S_CHEESE, 4);
+	prop_part_place(prop, S_CHEESE, 0, 0, 0, 0, 17);
+	prop_part_depth(prop, S_PEP, 4);
+	prop_part_place(prop, S_PEP, 0, 0, 0, 0, 21);
+	reshape();
+	prop_aim(prop, true, TURN);
+	rain = lv_obj_create(root);
+	lv_obj_remove_style_all(rain);
+	lv_obj_set_size(rain, PW, PH);
+	lv_obj_remove_flag(rain, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_event_cb(rain, rain_cb, LV_EVENT_DRAW_MAIN, NULL);
+	return root;
 }
 
 void slice_bites(int n, bool crumbs)
 {
-	if (!obj || n <= taken) return;
 	n = LV_MIN(n, SLICE_BITES);
-	lv_area_t b = {MW, MH, -1, -1};
-	while (taken < n) take(taken++, &b);
-	if (taken < SLICE_BITES && b.x2 >= 0) paint(&b);
-	lv_obj_invalidate(obj);
+	if (!root || n <= taken) return;
+	taken = n;
+	reshape();
+	/* each bite pulls it round to the other side; in between it is still and nothing is painted */
+	prop_aim(prop, true, n % 2 ? -TURN : TURN);
 	if (!crumbs) return;
-	static const uint32_t C[] = {0xF6DFAE, 0xE3BE7E, 0xC98A3C, 0xFFC93C};
+	static const uint32_t C[] = {0xF6DFAE, 0xE8C488, 0xC77F2A, 0xFFD54A};
 	float bx, by;
 	polar(BITES[n - 1][0], BITES[n - 1][1], &bx, &by);
 	for (int i = 0; i < CRUMBS; i++) {
 		float a = (float)(esp_random() % 628) / 100, v = 20 + esp_random() % 60;
-		crumb[i] = (crumb_t){bx + 24 * cosf(a), by * CA + 14 + 14 * sinf(a), v * cosf(a), -30 - (float)(esp_random() % 70), 1.5f + (esp_random() % 20) / 10.0f, C[i % 4]};
+		crumb[i] = (crumb_t){PW / 2 + bx + 20 * cosf(a), PH / 2 + by + 12 * sinf(a), v * cosf(a), -30 - (float)(esp_random() % 70), 2 + (esp_random() % 20) / 10.0f, C[i % 4]};
 	}
 	lv_anim_t a;
 	lv_anim_init(&a);
-	lv_anim_set_var(&a, obj);
+	lv_anim_set_var(&a, rain);
 	lv_anim_set_exec_cb(&a, crumbs_cb);
 	lv_anim_set_values(&a, 0, 256);
 	lv_anim_set_duration(&a, 600);

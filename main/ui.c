@@ -1371,14 +1371,13 @@ static void ota_enter(void)
 	set_home(false);
 	eyes_hide();
 	eyes_pause(true);
-	prop_hold(true);
 	dimmed = false;
 	leaving = false;
 	fade_stop();
 	apply_brightness();
 	ota_scr = new_screen();
 	ota_slice = slice_create(ota_scr);
-	if (ota_slice) lv_obj_align(ota_slice, LV_ALIGN_TOP_MID, 0, 72);
+	if (ota_slice) lv_obj_align(ota_slice, LV_ALIGN_TOP_MID, 0, 52);
 	ota_pct = label(ota_scr, "0%", f_big, C_TEXT, 0);
 	lv_obj_align(ota_pct, LV_ALIGN_BOTTOM_MID, 0, -44);
 	load(ota_scr, EYES_CENTER);

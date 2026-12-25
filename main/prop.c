@@ -168,7 +168,7 @@ void prop_gear(prop_poly_t *o, float cx, float cy, float r_tip, float r_root, in
 	/* the rim as a smoothed square wave round the circle: chunky teeth with round shoulders, like in a cartoon */
 	const float K = 3.0f, c = cosf((float)M_PI * tip_frac);
 	const float lo = tanhf(K * (-1 - c)), hi = tanhf(K * (1 - c));
-	int n = PROP_PTS - 24; /* room for a hole */
+	int n = 72; /* room for a hole */
 	if (n > 12 * teeth) n = 12 * teeth;
 	for (int i = 0; i < n; i++) {
 		float a = 2 * (float)M_PI * i / n;
@@ -312,9 +312,9 @@ static inline int ifloor(float v)
 	return i - (v < (float)i);
 }
 
-/* the busiest frame (the gear) takes about 1700 and 240 */
-#define MAX_EDGES 3000
-#define MAX_ITEMS 600
+/* the busiest frame (the gear) takes about 1700 and 240; the slice of pizza more */
+#define MAX_EDGES 6000
+#define MAX_ITEMS 1400
 static edge_t *edges;
 static item_t *items;
 static int n_edges, n_items;

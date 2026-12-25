@@ -16,7 +16,7 @@ typedef struct {
 	float x, y;
 } prop_pt_t;
 
-#define PROP_PTS 96     /* points of a polygon at most */
+#define PROP_PTS 160     /* points of a polygon at most */
 #define PROP_CONTOURS 12 /* closed outlines of a polygon at most (a hole is one more, filled even-odd) */
 #define PROP_PARTS 10   /* parts of a prop at most */
 
