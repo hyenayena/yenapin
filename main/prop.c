@@ -2,6 +2,7 @@
 #include <string.h>
 #include "lvgl.h"
 #include "esp_heap_caps.h"
+#include "esp_log.h"
 #include "misc/cache/instance/lv_image_cache.h"
 #include "prop.h"
 #include "perf.h"
@@ -13,6 +14,9 @@ static uint32_t frame_ms = 1000 / 30; /* prop_fps() */
 static bool held;                     /* prop_hold() */
 #define TILT -0.28f /* tipped towards the viewer (rad) */
 #define FOCAL 700.0f
+
+#define BAND_ROWS 32
+#define BANDS 11 /* the tallest prop's picture: 352 rows */
 
 typedef struct {
 	prop_poly_t line, body, glint;
@@ -31,14 +35,16 @@ struct prop {
 	float depth;
 	part_t *part; /* as many as it has */
 	int parts;
-	uint16_t *buf;       /* its picture; only while it is looked at (tick) */
+	/* Its picture, only while it is looked at (tick), in bands of BAND_ROWS rows, each in memory of its own: one piece
+	 * for the whole box (215 KB) is often not to be had among everybody else's, though there is more than that free. */
+	uint16_t *band[BANDS];
+	lv_image_dsc_t band_img[BANDS]; /* what of a band is painted */
 	uint32_t seen_ms;    /* when it last was */
 	lv_area_t box; /* what is painted in buf (in the prop's coordinates); x2 < x1: nothing */
 	/* a picture printed on the face and the back (prop_decal): where it is this frame, and how squeezed */
 	const lv_image_dsc_t *decal;
 	float decal_x, decal_y;
 	float dx, dy, dsx, dsy; /* its centre on the picture, its scale across and down (0: not shown) */
-	lv_image_dsc_t img;
 	/* the show */
 	float yaw, spin, spin_goal, spin_base;
 	float tilt;          /* prop_tilt() */
@@ -621,17 +627,23 @@ static void render(prop_t *p)
 		}
 		for (int i = 0; i < n_items; i++)
 			if (items[i].yb >= y0 && items[i].ya <= y1) raster(p, &items[i]);
-		for (int y = y0; y <= y1; y++) memcpy(p->buf + y * p->w + b.x1, tile_c + (y - y0) * p->w + b.x1, wb * 2);
+		for (int y = y0; y <= y1; y++) memcpy(p->band[y / BAND_ROWS] + (y % BAND_ROWS) * p->w + b.x1, tile_c + (y - y0) * p->w + b.x1, wb * 2);
 	}
 
-	p->img.header.magic = LV_IMAGE_HEADER_MAGIC;
-	p->img.header.cf = LV_COLOR_FORMAT_RGB565;
-	p->img.header.w = b.x2 - b.x1 + 1;
-	p->img.header.h = b.y2 - b.y1 + 1;
-	p->img.header.stride = p->w * 2;
-	p->img.data = (const uint8_t *)(p->buf + b.y1 * p->w + b.x1);
-	p->img.data_size = (uint32_t)(p->img.header.h * p->w * 2);
-	lv_image_cache_drop(&p->img);
+	for (int i = 0; i < BANDS; i++) {
+		lv_image_dsc_t *m = &p->band_img[i];
+		int y0 = LV_MAX(b.y1, i * BAND_ROWS), y1 = LV_MIN(b.y2, (i + 1) * BAND_ROWS - 1);
+		lv_image_cache_drop(m);
+		m->data = NULL; /* nothing painted in it */
+		if (y1 < y0 || !p->band[i]) continue;
+		m->header.magic = LV_IMAGE_HEADER_MAGIC;
+		m->header.cf = LV_COLOR_FORMAT_RGB565;
+		m->header.w = wb;
+		m->header.h = y1 - y0 + 1;
+		m->header.stride = p->w * 2;
+		m->data = (const uint8_t *)(p->band[i] + (y0 % BAND_ROWS) * p->w + b.x1);
+		m->data_size = (uint32_t)(m->header.h * p->w * 2);
+	}
 
 	/* the decal on the face turned towards the viewer: its centre and its width and height there (it is only
 	 * squeezed, not slanted: under this mild perspective that is what the eye sees) */
@@ -670,14 +682,18 @@ static void render(prop_t *p)
 static void draw_cb(lv_event_t *e)
 {
 	prop_t *p = lv_event_get_user_data(e);
-	if (p->box.x2 < p->box.x1 || !p->img.data) return;
-	lv_area_t c, a = p->box;
+	if (p->box.x2 < p->box.x1) return;
+	lv_area_t c;
 	lv_obj_get_coords(p->obj, &c);
-	lv_area_move(&a, c.x1, c.y1);
-	lv_draw_image_dsc_t d;
-	lv_draw_image_dsc_init(&d);
-	d.src = &p->img;
-	lv_draw_image(lv_event_get_layer(e), &d, &a);
+	for (int i = 0; i < BANDS; i++) {
+		if (!p->band_img[i].data) continue;
+		int y = c.y1 + LV_MAX(p->box.y1, i * BAND_ROWS);
+		lv_area_t a = {c.x1 + p->box.x1, y, c.x1 + p->box.x2, y + p->band_img[i].header.h - 1};
+		lv_draw_image_dsc_t d;
+		lv_draw_image_dsc_init(&d);
+		d.src = &p->band_img[i];
+		lv_draw_image(lv_event_get_layer(e), &d, &a);
+	}
 	if (p->decal && p->dsx > 0) {
 		const int w = p->decal->header.w, h = p->decal->header.h;
 		lv_draw_image_dsc_t k;
@@ -699,18 +715,44 @@ static void draw_cb(lv_event_t *e)
 /* The picture's memory goes back: nothing is shown until it is painted again. */
 static void drop_picture(prop_t *p)
 {
-	if (!p->buf) return;
-	lv_image_cache_drop(&p->img);
-	p->img.data = NULL;
 	p->box = (lv_area_t){0, 0, -1, -1};
-	heap_caps_free(p->buf);
-	p->buf = NULL;
+	for (int i = 0; i < BANDS; i++) {
+		if (!p->band[i]) continue;
+		lv_image_cache_drop(&p->band_img[i]);
+		p->band_img[i].data = NULL;
+		heap_caps_free(p->band[i]);
+		p->band[i] = NULL;
+	}
 }
 
-/* All pictures at once are 660 KB of the PSRAM; with them there from the start, yena's first messages took what was
- * left, a frame was lost and the connection with it. So a picture is there from the first look at the prop until it has
- * been out of sight this long (turning pages back and forth finds it painted). */
-#define KEEP_MS 15000
+static prop_t *all_props;
+
+/* Memory for the whole picture; false: not all of it is to be had now. */
+static bool have_picture(prop_t *p)
+{
+	if (p->band[0]) return true;
+	for (prop_t *o = all_props; o; o = o->next)
+		if (o != p && !lv_obj_is_visible(o->obj)) drop_picture(o);
+	for (int i = 0; i * BAND_ROWS < p->h; i++) {
+		p->band[i] = heap_caps_malloc((size_t)p->w * BAND_ROWS * 2, MALLOC_CAP_SPIRAM);
+		if (p->band[i]) continue;
+		static uint32_t told;
+		if (!told || lv_tick_elaps(told) > 5000) {
+			told = LV_MAX(lv_tick_get(), 1);
+			ESP_LOGE("prop", "no memory for a picture of %d x %d (free %u, largest %u)", p->w, p->h,
+					(unsigned)heap_caps_get_free_size(MALLOC_CAP_SPIRAM), (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+		}
+		drop_picture(p);
+		return false;
+	}
+	return true;
+}
+
+/* All pictures at once are 660 KB of the PSRAM, more than there is to spare: with them there from the start, yena's
+ * first messages took what was left, a frame was lost and the connection with it. So a picture is there from the first
+ * look at the prop until it has been out of sight this long, or until another one needs room: two at most, those of a
+ * page turn. */
+#define KEEP_MS 4000
 
 static void tick(lv_timer_t *t)
 {
@@ -723,8 +765,7 @@ static void tick(lv_timer_t *t)
 		return;
 	}
 	p->seen_ms = now;
-	if (!p->buf) p->buf = heap_caps_malloc((size_t)p->w * p->h * 2, MALLOC_CAP_SPIRAM);
-	if (!p->buf) return; /* the next frame tries again */
+	if (!have_picture(p)) return; /* the next frame tries again */
 	/* held (its page moving): the last picture moves with the page, nothing is painted; one never painted is */
 	if (held && p->box.x2 >= p->box.x1) return;
 	if (dt > 0.3f) dt = 0.3f; /* a frame at the lowest rate: the same speed */
@@ -757,13 +798,12 @@ static void tick(lv_timer_t *t)
 /* ---------- making one ---------- */
 
 
-static prop_t *all_props;
-
 prop_t *prop_create(lv_obj_t *parent, int w, int h, float depth)
 {
 	prop_t *p = heap_caps_calloc(1, sizeof(prop_t), MALLOC_CAP_SPIRAM);
 	if (!p) return NULL;
 	if (w > STRIP_W) w = STRIP_W;
+	if (h > BANDS * BAND_ROWS) h = BANDS * BAND_ROWS;
 	if (!tile_c) {
 		/* In PSRAM: internal RAM is not to be touched (the panel's driver copies every flush through an internal DMA
 		 * buffer of up to 46 KB, and Wi-Fi with TLS takes much of the rest: a strip there once left the screen dead).

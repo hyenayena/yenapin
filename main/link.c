@@ -242,10 +242,16 @@ static void on_text(const char *s, size_t len)
 	cJSON_Delete(j);
 }
 
+#define ROOM_TO_PARSE (100 * 1024) /* less than is left with two props' pictures there */
+
 static void on_binary(const uint8_t *data, size_t len)
 {
 	if (hs != HS_AUTH && hs != HS_ONLINE) return;
 	uint8_t *pt = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
+	for (int i = 0; !pt && i < 50; i++) {
+		vTaskDelay(pdMS_TO_TICKS(10));
+		pt = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
+	}
 	if (!pt) {
 		ESP_LOGE(TAG, "no memory for a frame of %u bytes", (unsigned)len); /* the next one will not authenticate */
 		return;
@@ -263,6 +269,9 @@ static void on_binary(const uint8_t *data, size_t len)
 		free(pt);
 		return;
 	}
+	/* yena sends much at once after connecting, and parsed it is many times as big (400 KB were waiting for the app at
+	 * once): let the app take what is there first. yena waits meanwhile. */
+	for (int i = 0; i < 100 && heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < ROOM_TO_PARSE; i++) vTaskDelay(pdMS_TO_TICKS(10));
 	cJSON *j = cJSON_ParseWithLength((const char *)pt, n);
 	free(pt);
 	if (!j) return;

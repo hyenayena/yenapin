@@ -9,3 +9,4 @@
 #define heap_caps_free(p) free(p)
 #define MALLOC_CAP_DMA 8
 #define heap_caps_get_largest_free_block(c) ((size_t)1 << 30)
+#define heap_caps_get_free_size(c) ((size_t)1 << 30)
