@@ -20,7 +20,7 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - Asks: a tool permission is a card with Allow and Deny; a question shows its options as buttons (multi-select with Done), Other for your own answer, Dismiss.
 - Logs: every ESP_LOG line is kept in a 1 MiB ring in flash (it outlives sleep, resets and power loss) until yena has taken it; the pin tells yena how many lines wait when it connects and asks for a transfer when the ring is three quarters full (PROTOCOL.md, Logs).
 - Debug mode (Settings → Debug mode, or `pin debug on|off` in yena, applied at the next connection): an FPS counter on screen and `jank`/`perf` lines in the log.
-- Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena. Once confirmed, the update has the pin to itself: touch and the button are off, the eyes and props stop, the connection to yena closes, asks are dropped and Wi-Fi power saving is off. A slice of pizza on screen is bitten from the tip to the crust as the download goes, the crust goes last, the screen fades to dark and the pin restarts on its eyes. A failed update shows the reason and restarts the pin too.
+- Updates: yena offers newer firmware; the pin downloads it, checks its SHA-256, flashes the other slot and reboots, and rolls back if the new image never reaches yena. Once confirmed, the update has the pin to itself: touch and the button are off, the eyes and props stop, the connection to yena closes, asks are dropped and Wi-Fi power saving is off. A slice of pizza on screen, in 3D, is bitten from the tip to the crust as the download goes, with the percent under it (`main/slice.c`: painted only when a bite comes, in PSRAM); the crust goes last, the screen fades to dark and the pin restarts on its eyes. A failed update shows the reason and restarts the pin too.
 - Eyes: two eyes live above every screen (small over the keyboard and asks). Emotions come from
   yena (edited on its `/pin/eyes` page, up to 64) and four are built in (four more are for talking); Settings → Emotions plays one and keeps it.
 - Cartoon eyes: an emotion has up to three animations (`loop`/`keys`, then `more`), played in a random order one
@@ -56,6 +56,8 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   button or an ask wakes the screen and it walks back in from the other side, settles and looks back where it came
   from (also at power on); a touch while it is leaving calls it back. Half of the times, by chance, the screen fades
   into the dark instead and the eyes come out of it.
+- Charging, on the eyes: it drinks through a straw that comes up from the bottom edge, where the USB port is
+  (`main/sip.c`); a smile when the battery is full, a surprised mouth when the cable goes. Another mood hides the straw.
 - Sleep: once the screen is dark the pin sleeps deeply: Wi-Fi and the connection to yena are off, the panel and the
   touch are in their sleep modes, nothing is polled; only the top key (PWR) wakes it. It then starts again on its
   eyes and joins Wi-Fi and yena in the background (the chat comes back with `sync`). A running update keeps the screen lit;
