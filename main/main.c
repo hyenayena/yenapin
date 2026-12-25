@@ -583,6 +583,8 @@ static void on_link_state(link_state_t st, char *text)
 
 /* ---------- UI events ---------- */
 
+static void on_text_cancel(text_purpose_t purpose);
+
 static void on_text_done(text_purpose_t purpose, char *text)
 {
 	switch (purpose) {
@@ -599,11 +601,15 @@ static void on_text_done(text_purpose_t purpose, char *text)
 			ui_text(TEXT_SERVER, "Yena server address", text, false);
 			break;
 		}
-		bool changed = strcmp(next, server) != 0;
+		if (strcmp(next, server) == 0) {
+			/* the same address (spaces and a last slash aside): OK is Cancel, the connection goes on */
+			on_text_cancel(purpose);
+			break;
+		}
 		strlcpy(server, next, sizeof(server));
 		store_set_str("server", server);
-		if (changed) pair_code[0] = 0;
-		if (changed && link_paired()) link_forget();
+		pair_code[0] = 0;
+		if (link_paired()) link_forget();
 		show_link();
 		if (wifi_is_up()) connect_server();
 		break;

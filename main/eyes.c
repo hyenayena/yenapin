@@ -482,9 +482,10 @@ static void geometry(const frame_t *f, int side, eye_geo_t *g)
 	float px = v[P_X] * s + side * v[P_GAP] * s * 0.5f * (1 - 0.12f * fabsf(yaw)) + yaw * 28 * s + v[P_GX] * GAZE_X * s;
 	float py = v[P_Y] * s + v[P_GY] * GAZE_Y * s;
 	float ch = cosf(hroll), shr = sinf(hroll);
-	/* whole pixels: an eye that only moves is shifted, not painted again */
-	g->ex = roundf(f->cx + px * ch - py * shr);
-	g->ey = roundf(f->cy + px * shr + py * ch);
+	/* Quarters of a pixel. On whole ones a slow move went in jumps a fifth of a second apart, and each eye jumped at a
+	 * moment of its own (they stand at different fractions): one eye moved while the other stood still. */
+	g->ex = q(f->cx + px * ch - py * shr, 0.25f);
+	g->ey = q(f->cy + px * shr + py * ch, 0.25f);
 	g->rot = hroll - side * v[P_ROLL] * DEG;
 	g->taper = v[P_TAPER];
 	g->r = v[P_R];
@@ -577,10 +578,14 @@ static bool moved_only(const eye_geo_t *a, const eye_geo_t *b, int *dx, int *dy)
 	t.ey = a->ey;
 	t.tear_x = a->tear_x;
 	if (memcmp(a, &t, sizeof(t)) != 0 || b->tear_x - a->tear_x != b->ex - a->ex) return false;
-	*dx = (int)(b->ex - a->ex);
-	*dy = (int)(b->ey - a->ey);
-	return true;
+	float mx = b->ex - a->ex, my = b->ey - a->ey;
+	*dx = (int)mx;
+	*dy = (int)my;
+	return *dx == mx && *dy == my; /* by a part of a pixel: painted again */
 }
+
+/* Room around a newly painted eye: it moves a little without leaving its box. */
+#define BOX_ROOM 4
 
 /* What a frame does to one eye. */
 enum { P_NONE, P_SHIFT, P_RENDER };
@@ -607,6 +612,10 @@ static int plan(eye_slot_t *e, const eye_geo_t *g, eye_rect_t *rect)
 	if (e->shown && e->opaque == opaque && w > 0 && h > 0 && r.x1 >= c.x1 && r.y1 >= c.y1 && r.x2 <= c.x2 && r.y2 <= c.y2 &&
 	    (c.x2 - c.x1 + 1) * (c.y2 - c.y1 + 1) * 4 <= w * h * 5) {
 		r = c;
+		w = r.x2 - r.x1 + 1;
+		h = r.y2 - r.y1 + 1;
+	} else if (opaque && w > 0 && h > 0) {
+		r = (eye_rect_t){LV_MAX(r.x1 - BOX_ROOM, 0), LV_MAX(r.y1 - BOX_ROOM, 0), LV_MIN(r.x2 + BOX_ROOM, LV_HOR_RES - 1), LV_MIN(r.y2 + BOX_ROOM, LV_VER_RES - 1)};
 		w = r.x2 - r.x1 + 1;
 		h = r.y2 - r.y1 + 1;
 	}
@@ -757,12 +766,13 @@ void eyes_mark_font(const lv_font_t *font)
 /* ---------- the frame clock ---------- */
 
 
+static int64_t next_frame;
+
 static void tick_body(lv_timer_t *t)
 {
 	(void)t;
 	int64_t now = esp_timer_get_time();
 	/* eyes_fps() frames a second, on a fixed schedule (one frame late at most, never catching up in a burst) */
-	static int64_t next_frame;
 	if (now < next_frame) return;
 	next_frame = now - next_frame > frame_us ? now + frame_us : next_frame + frame_us;
 	/* up to a frame at the lowest rate (4 a second): slower frames, the same speed */
@@ -907,7 +917,8 @@ static void tick_body(lv_timer_t *t)
 	geometry(&f, 1, &g[1]);
 	/* An opaque box would paint black over the other eye where the boxes overlap. */
 	eye_rect_t r0 = eye_bounds(&g[0]), r1 = eye_bounds(&g[1]);
-	bool apart = r0.x2 < r1.x1 || r1.x2 < r0.x1 || r0.y2 < r1.y1 || r1.y2 < r0.y1;
+	const int m = 2 * BOX_ROOM;
+	bool apart = r0.x2 + m < r1.x1 || r1.x2 + m < r0.x1 || r0.y2 + m < r1.y1 || r1.y2 + m < r0.y1;
 	opaque = home_layout && apart;
 	paint_both(g);
 	place_mark(&f, shake);
@@ -919,19 +930,24 @@ static void tick(lv_timer_t *t)
 	int64_t t0 = esp_timer_get_time();
 	static int64_t last_frame;
 	tick_body(t);
+	/* back exactly when the next frame is due */
+	int64_t wait = next_frame - esp_timer_get_time();
+	lv_timer_set_period(t, LV_CLAMP(1, (uint32_t)((LV_MAX(wait, 0) + 999) / 1000), 1000));
 	if (last_us != last_frame) {
 		last_frame = last_us;
+		/* The eyes go to the screen in the same pass. The screen's refresh runs on a clock of its own: the two drifted
+		 * against each other, some frames were never shown and the next one jumped twice as far. */
+		lv_display_t *d = lv_display_get_default();
+		lv_timer_t *rt = d ? lv_display_get_refr_timer(d) : NULL;
+		if (rt && !paused) lv_timer_ready(rt);
 		if (!paused) perf_add(&perf_eyes, esp_timer_get_time() - t0);
 	}
 }
 
-/* a quarter of a frame: on time within that, without waking LVGL's task 250 times a second (it was every 4 ms) */
-static uint32_t tick_ms(void) { return LV_CLAMP(4, (uint32_t)(frame_us / 4000), 60); }
-
 void eyes_fps(int fps)
 {
 	frame_us = 1000000 / (fps < 1 ? 1 : fps);
-	if (tick_timer) lv_timer_set_period(tick_timer, tick_ms());
+	if (tick_timer) lv_timer_set_period(tick_timer, 1);
 }
 
 void eyes_layout(eyes_layout_t layout)
@@ -1114,5 +1130,5 @@ void eyes_init(void)
 	lv_obj_add_flag(mark, LV_OBJ_FLAG_HIDDEN);
 	lv_obj_remove_flag(mark, LV_OBJ_FLAG_CLICKABLE);
 	/* polled often, paced by tick() itself: a frame that takes long does not also push the next one back */
-	tick_timer = lv_timer_create(tick, tick_ms(), NULL);
+	tick_timer = lv_timer_create(tick, 10, NULL);
 }

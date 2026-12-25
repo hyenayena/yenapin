@@ -99,25 +99,24 @@ static void IRAM_ATTR copy_swapped(uint16_t *to, const uint16_t *from, size_t px
 	}
 }
 
-static void send_area(const lv_area_t *a, const uint16_t *px)
+/* One piece of an area, the rows from y on; returns the row after it. */
+static int send_piece(const lv_area_t *a, const uint16_t *px, int y)
 {
 	static int k;
-	int w = lv_area_get_width(a), rows = send_rows(a);
-	for (int y = a->y1; y <= a->y2; y += rows) {
-		int h = LV_MIN(rows, a->y2 - y + 1);
-		/* free: the call below returned only after the transfer before its own had ended */
-		uint16_t *b = send_buf[k ^= 1];
-		copy_swapped(b, px + (size_t)(y - a->y1) * w, (size_t)w * h);
-		esp_err_t err = ESP_FAIL;
-		for (int i = 0; i < 3 && err != ESP_OK; i++) {
-			if (i) vTaskDelay(1);
-			err = esp_lcd_panel_draw_bitmap(panel, a->x1, y, a->x2 + 1, y + h, b);
-		}
-		if (err != ESP_OK) {
-			ESP_LOGE(TAG, "draw bitmap failed");
-			if (sent_one()) xSemaphoreGive(send_done);
-		}
+	int w = lv_area_get_width(a), h = LV_MIN(send_rows(a), a->y2 - y + 1);
+	/* free: the call below returned only after the transfer before its own had ended */
+	uint16_t *b = send_buf[k ^= 1];
+	copy_swapped(b, px + (size_t)(y - a->y1) * w, (size_t)w * h);
+	esp_err_t err = ESP_FAIL;
+	for (int i = 0; i < 3 && err != ESP_OK; i++) {
+		if (i) vTaskDelay(1);
+		err = esp_lcd_panel_draw_bitmap(panel, a->x1, y, a->x2 + 1, y + h, b);
 	}
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "draw bitmap failed");
+		if (sent_one()) xSemaphoreGive(send_done);
+	}
+	return y + h;
 }
 
 static void send_task(void *arg)
@@ -130,7 +129,13 @@ static void send_task(void *arg)
 		for (int i = 0; i < j.n; i++) pieces += (lv_area_get_height(&j.area[i]) + send_rows(&j.area[i]) - 1) / send_rows(&j.area[i]);
 		xSemaphoreTake(panel_mx, portMAX_DELAY);
 		atomic_store(&send_left, pieces);
-		for (int i = 0; i < j.n; i++) send_area(&j.area[i], (const uint16_t *)j.px[i]);
+		/* two areas go down the screen side by side, not one after the other: the panel shows its memory while it is
+		 * written, and one eye would be a refresh ahead of the other */
+		int y[2] = {j.area[0].y1, j.n > 1 ? j.area[1].y1 : INT32_MAX};
+		while (pieces--) {
+			int i = y[0] > j.area[0].y2 || (j.n > 1 && y[1] <= j.area[1].y2 && y[1] < y[0]) ? 1 : 0;
+			y[i] = send_piece(&j.area[i], (const uint16_t *)j.px[i], y[i]);
+		}
 		xSemaphoreGive(panel_mx);
 	}
 }
