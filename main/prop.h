@@ -16,7 +16,7 @@ typedef struct {
 	float x, y;
 } prop_pt_t;
 
-#define PROP_PTS 160     /* points of a polygon at most */
+#define PROP_PTS 96      /* points of a polygon at most (each costs every part of every prop 112 bytes) */
 #define PROP_CONTOURS 12 /* closed outlines of a polygon at most (a hole is one more, filled even-odd) */
 #define PROP_PARTS 10   /* parts of a prop at most */
 
@@ -50,6 +50,9 @@ void prop_fps(int fps);
 /* While on, the props keep their last picture (they turn on when it goes off): their page is moving, and a frame
  * painted then would only slow the move. */
 void prop_hold(bool on);
+/* The props made so far show nothing any more, for good, and give back most of their memory (some 700 KB): for the
+ * update's screen, after which the pin restarts. */
+void prop_drop_all(void);
 /* A picture printed on the face (and the back) at (x, y) of the prop's plane, turning with it (squeezed as it turns,
  * gone edge-on); NULL takes it off. Its pixels may change: call again after, so the new ones are shown. */
 void prop_decal(prop_t *p, const lv_image_dsc_t *img, float x, float y);

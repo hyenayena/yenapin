@@ -1377,6 +1377,7 @@ static void ota_enter(void)
 	fade_stop();
 	apply_brightness();
 	ota_scr = new_screen();
+	prop_drop_all(); /* the slice and the download need the memory; whatever comes of it, the pin restarts */
 	ota_slice = slice_create(ota_scr);
 	if (ota_slice) lv_obj_align(ota_slice, LV_ALIGN_TOP_MID, 0, 52);
 	ota_pct = label(ota_scr, "0%", f_big, C_TEXT, 0);

@@ -125,27 +125,71 @@ static bool grown(span_t f, float g, float x, float *up, float *low)
 	return any;
 }
 
-/* Adds f from x0 to x1 to a shape, n columns: a contour for each piece of it. */
-static void add(prop_poly_t *o, span_t f, float g, float x0, float x1, int n)
+/* A shape before it is thinned out. */
+typedef struct {
+	int n, nc, ends[PROP_CONTOURS];
+	prop_pt_t p[320];
+} draft_t;
+static draft_t *draft;
+
+/* How far point i stands out of the line between its neighbours (twice the triangle's area). */
+static float stands_out(const prop_pt_t *p, int s, int e, int i)
 {
-	float xs[80], up[80], low[80];
+	prop_pt_t a = p[i > s ? i - 1 : e - 1], b = p[i], c = p[i + 1 < e ? i + 1 : s];
+	return fabsf((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y));
+}
+
+/* Leaves out the points that show least, until no more than max are left and all of them matter. The props' memory goes
+ * with PROP_PTS, and there is none to spare: with bigger polygons Wi-Fi could not join. */
+static void thin(draft_t *o, int max)
+{
+	for (;;) {
+		int best = -1, in = 0;
+		float least = 1e9f;
+		for (int c = 0, s = 0; c < o->nc; s = o->ends[c++]) {
+			if (o->ends[c] - s <= 4) continue;
+			for (int i = s; i < o->ends[c]; i++) {
+				float d = stands_out(o->p, s, o->ends[c], i);
+				if (d < least) {
+					least = d;
+					best = i;
+					in = c;
+				}
+			}
+		}
+		if (best < 0 || (o->n <= max && least > 1)) return;
+		memmove(&o->p[best], &o->p[best + 1], (size_t)(--o->n - best) * sizeof(prop_pt_t));
+		for (int c = in; c < o->nc; c++) o->ends[c]--;
+	}
+}
+
+/* Adds f from x0 to x1 to a shape, n columns: a contour for each piece of it. */
+static void add(prop_poly_t *to, span_t f, float g, float x0, float x1, int n)
+{
+	draft_t *o = draft;
+	float up[80], low[80];
 	int m = 0;
 	n = LV_MIN(n, 80);
+	o->n = o->nc = 0;
 	for (int i = 0; i <= n; i++) {
 		float x = x0 + (x1 - x0) * i / (n - 1), a = 0, b = 0;
 		if (i < n && grown(f, g, x, &a, &b)) {
-			xs[m] = x;
 			up[m] = a;
 			low[m++] = b;
 			continue;
 		}
-		if (m > 1 && o->nc < PROP_CONTOURS && o->n + 2 * m <= PROP_PTS) {
-			for (int k = 0; k < m; k++) o->p[o->n++] = (prop_pt_t){xs[k], up[k]};
-			for (int k = m - 1; k >= 0; k--) o->p[o->n++] = (prop_pt_t){xs[k], low[k]};
+		if (m > 1 && to->nc + o->nc < PROP_CONTOURS) {
+			for (int k = 0; k < m; k++) o->p[o->n++] = (prop_pt_t){x0 + (x1 - x0) * (i - m + k) / (n - 1), up[k]};
+			for (int k = m - 1; k >= 0; k--) o->p[o->n++] = (prop_pt_t){x0 + (x1 - x0) * (i - m + k) / (n - 1), low[k]};
 			o->ends[o->nc++] = o->n;
 		}
 		m = 0;
 	}
+	thin(o, n < 40 ? 15 : PROP_PTS); /* six pepperoni share a shape */
+	if (to->n + o->n > PROP_PTS) return;
+	for (int c = 0; c < o->nc; c++) to->ends[to->nc++] = to->n + o->ends[c];
+	memcpy(&to->p[to->n], o->p, (size_t)o->n * sizeof(prop_pt_t));
+	to->n += o->n;
 }
 
 static void clear(void)
@@ -204,7 +248,8 @@ static void crumbs_cb(void *o, int32_t v)
 lv_obj_t *slice_create(lv_obj_t *parent)
 {
 	shape = heap_caps_calloc(3, sizeof(prop_poly_t), MALLOC_CAP_SPIRAM);
-	if (!shape) return NULL;
+	draft = heap_caps_malloc(sizeof(draft_t), MALLOC_CAP_SPIRAM);
+	if (!shape || !draft) return NULL;
 	root = lv_obj_create(parent);
 	lv_obj_remove_style_all(root);
 	lv_obj_set_size(root, PW, PH);

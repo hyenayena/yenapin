@@ -29,7 +29,7 @@ struct prop {
 	prop_t *next; /* all props, for prop_fps() */
 	int w, h;
 	float depth;
-	part_t part[PROP_PARTS];
+	part_t *part; /* as many as it has */
 	int parts;
 	uint16_t *buf;
 	lv_area_t box; /* what is painted in buf (in the prop's coordinates); x2 < x1: nothing */
@@ -168,7 +168,7 @@ void prop_gear(prop_poly_t *o, float cx, float cy, float r_tip, float r_root, in
 	/* the rim as a smoothed square wave round the circle: chunky teeth with round shoulders, like in a cartoon */
 	const float K = 3.0f, c = cosf((float)M_PI * tip_frac);
 	const float lo = tanhf(K * (-1 - c)), hi = tanhf(K * (1 - c));
-	int n = 72; /* room for a hole */
+	int n = PROP_PTS - 24; /* room for a hole */
 	if (n > 12 * teeth) n = 12 * teeth;
 	for (int i = 0; i < n; i++) {
 		float a = 2 * (float)M_PI * i / n;
@@ -313,8 +313,8 @@ static inline int ifloor(float v)
 }
 
 /* the busiest frame (the gear) takes about 1700 and 240; the slice of pizza more */
-#define MAX_EDGES 6000
-#define MAX_ITEMS 1400
+#define MAX_EDGES 3000
+#define MAX_ITEMS 800
 static edge_t *edges;
 static item_t *items;
 static int n_edges, n_items;
@@ -756,7 +756,6 @@ prop_t *prop_create(lv_obj_t *parent, int w, int h, float depth)
 	p->buf = heap_caps_malloc((size_t)w * h * 2, MALLOC_CAP_SPIRAM);
 	if (!p->buf || !tile_c || !tile_z || !edges || !items) {
 		heap_caps_free(p->buf);
-		heap_caps_free(p->pj);
 		heap_caps_free(p);
 		return NULL;
 	}
@@ -792,7 +791,11 @@ int prop_add_part(prop_t *p, const prop_poly_t *line, const prop_poly_t *body, c
 	struct proj *pj = heap_caps_realloc(p->pj, sizeof(struct proj) * (p->parts + 1), MALLOC_CAP_SPIRAM);
 	if (!pj) return -1;
 	p->pj = pj;
+	part_t *part = heap_caps_realloc(p->part, sizeof(part_t) * (p->parts + 1), MALLOC_CAP_SPIRAM);
+	if (!part) return -1;
+	p->part = part;
 	part_t *pt = &p->part[p->parts];
+	memset(pt, 0, sizeof(*pt));
 	pt->line = *line;
 	pt->body = *body;
 	if (glint) pt->glint = *glint;
@@ -830,6 +833,22 @@ void prop_fps(int fps)
 }
 
 void prop_hold(bool on) { held = on; }
+
+void prop_drop_all(void)
+{
+	for (prop_t *p = all_props; p; p = p->next) {
+		if (p->timer) lv_timer_delete(p->timer);
+		p->timer = NULL;
+		lv_image_cache_drop(&p->img);
+		p->img.data = NULL; /* draw_cb: nothing to draw */
+		p->box = (lv_area_t){0, 0, -1, -1};
+		heap_caps_free(p->buf);
+		heap_caps_free(p->pj);
+		p->buf = NULL;
+		p->pj = NULL;
+	}
+	all_props = NULL;
+}
 
 
 void prop_decal(prop_t *p, const lv_image_dsc_t *img, float x, float y)
