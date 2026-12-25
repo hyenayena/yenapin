@@ -31,7 +31,8 @@ struct prop {
 	float depth;
 	part_t *part; /* as many as it has */
 	int parts;
-	uint16_t *buf;
+	uint16_t *buf;       /* its picture; only while it is looked at (tick) */
+	uint32_t seen_ms;    /* when it last was */
 	lv_area_t box; /* what is painted in buf (in the prop's coordinates); x2 < x1: nothing */
 	/* a picture printed on the face and the back (prop_decal): where it is this frame, and how squeezed */
 	const lv_image_dsc_t *decal;
@@ -695,13 +696,35 @@ static void draw_cb(lv_event_t *e)
 /* ---------- the show ---------- */
 
 /* It turns slowly, always the same way round, its speed drifting a little. Nothing is done off the screen. */
+/* The picture's memory goes back: nothing is shown until it is painted again. */
+static void drop_picture(prop_t *p)
+{
+	if (!p->buf) return;
+	lv_image_cache_drop(&p->img);
+	p->img.data = NULL;
+	p->box = (lv_area_t){0, 0, -1, -1};
+	heap_caps_free(p->buf);
+	p->buf = NULL;
+}
+
+/* All pictures at once are 660 KB of the PSRAM; with them there from the start, yena's first messages took what was
+ * left, a frame was lost and the connection with it. So a picture is there from the first look at the prop until it has
+ * been out of sight this long (turning pages back and forth finds it painted). */
+#define KEEP_MS 15000
+
 static void tick(lv_timer_t *t)
 {
 	prop_t *p = lv_timer_get_user_data(t);
 	uint32_t now = lv_tick_get();
 	float dt = (now - p->last_ms) / 1000.0f;
 	p->last_ms = now;
-	if (!lv_obj_is_visible(p->obj)) return;
+	if (!lv_obj_is_visible(p->obj)) {
+		if (now - p->seen_ms > KEEP_MS) drop_picture(p);
+		return;
+	}
+	p->seen_ms = now;
+	if (!p->buf) p->buf = heap_caps_malloc((size_t)p->w * p->h * 2, MALLOC_CAP_SPIRAM);
+	if (!p->buf) return; /* the next frame tries again */
 	/* held (its page moving): the last picture moves with the page, nothing is painted; one never painted is */
 	if (held && p->box.x2 >= p->box.x1) return;
 	if (dt > 0.3f) dt = 0.3f; /* a frame at the lowest rate: the same speed */
@@ -753,9 +776,7 @@ prop_t *prop_create(lv_obj_t *parent, int w, int h, float depth)
 		edges = heap_caps_malloc(sizeof(edge_t) * MAX_EDGES, MALLOC_CAP_SPIRAM);
 		items = heap_caps_malloc(sizeof(item_t) * MAX_ITEMS, MALLOC_CAP_SPIRAM);
 	}
-	p->buf = heap_caps_malloc((size_t)w * h * 2, MALLOC_CAP_SPIRAM);
-	if (!p->buf || !tile_c || !tile_z || !edges || !items) {
-		heap_caps_free(p->buf);
+	if (!tile_c || !tile_z || !edges || !items) {
 		heap_caps_free(p);
 		return NULL;
 	}
@@ -839,12 +860,8 @@ void prop_drop_all(void)
 	for (prop_t *p = all_props; p; p = p->next) {
 		if (p->timer) lv_timer_delete(p->timer);
 		p->timer = NULL;
-		lv_image_cache_drop(&p->img);
-		p->img.data = NULL; /* draw_cb: nothing to draw */
-		p->box = (lv_area_t){0, 0, -1, -1};
-		heap_caps_free(p->buf);
+		drop_picture(p);
 		heap_caps_free(p->pj);
-		p->buf = NULL;
 		p->pj = NULL;
 	}
 	all_props = NULL;

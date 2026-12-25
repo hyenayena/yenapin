@@ -50,7 +50,7 @@ void prop_fps(int fps);
 /* While on, the props keep their last picture (they turn on when it goes off): their page is moving, and a frame
  * painted then would only slow the move. */
 void prop_hold(bool on);
-/* The props made so far show nothing any more, for good, and give back most of their memory (some 700 KB): for the
+/* The props made so far show nothing any more, for good, and give back their memory: for the
  * update's screen, after which the pin restarts. */
 void prop_drop_all(void);
 /* A picture printed on the face (and the back) at (x, y) of the prop's plane, turning with it (squeezed as it turns,

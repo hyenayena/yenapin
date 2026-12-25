@@ -600,6 +600,22 @@ static bool moved_only(const eye_geo_t *a, const eye_geo_t *b, int *dx, int *dy)
 /* What a frame does to one eye. */
 enum { P_NONE, P_SHIFT, P_RENDER };
 
+/* What each buffer has from the start: more than the largest eye of all moods takes
+ * (206 KB, measured with the host test). They grew as the eyes did, among everybody
+ * else's memory, and when no piece was long enough for one eye it stood still while the other moved on. */
+#define EYE_BUF (216 * 1024)
+
+/* Room for need bytes in buffer b (what was in it is gone when it grows). */
+static bool room(eye_slot_t *e, int b, size_t need)
+{
+	if (need <= e->cap[b]) return true;
+	heap_caps_free(e->buf[b]);
+	e->buf[b] = heap_caps_malloc(need, MALLOC_CAP_SPIRAM);
+	e->cap[b] = e->buf[b] ? need : 0;
+	if (!e->buf[b]) ESP_LOGE(TAG, "no memory for an eye of %u bytes", (unsigned)need);
+	return e->buf[b] != NULL;
+}
+
 /* Decides what g needs against what is on the screen; for a render, gets the back buffer ready and sets rect. */
 static int plan(eye_slot_t *e, const eye_geo_t *g, eye_rect_t *rect)
 {
@@ -636,13 +652,7 @@ static int plan(eye_slot_t *e, const eye_geo_t *g, eye_rect_t *rect)
 		return P_NONE;
 	}
 	int b = !e->front;
-	size_t need = (size_t)w * h * 4;
-	if (need > e->cap[b]) {
-		void *nb = heap_caps_realloc(e->buf[b], need, MALLOC_CAP_SPIRAM);
-		if (!nb) return P_NONE;
-		e->buf[b] = nb;
-		e->cap[b] = need;
-	}
+	if (!room(e, b, (size_t)w * h * (opaque ? 2 : 4))) return P_NONE;
 	*rect = r;
 	return P_RENDER;
 }
@@ -1114,6 +1124,7 @@ void eyes_init(void)
 {
 	list = heap_caps_calloc(EYES_MAX, sizeof(emotion_t), MALLOC_CAP_SPIRAM);
 	scratch = heap_caps_calloc(1, sizeof(emotion_t), MALLOC_CAP_SPIRAM);
+	for (int i = 0; i < 4; i++) room(&eye[i / 2], i % 2, EYE_BUF);
 	if (!list || !scratch) return;
 	load_builtin(calm_json_start, calm_json_end);
 	load_builtin(angry_json_start, angry_json_end);

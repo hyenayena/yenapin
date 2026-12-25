@@ -246,7 +246,10 @@ static void on_binary(const uint8_t *data, size_t len)
 {
 	if (hs != HS_AUTH && hs != HS_ONLINE) return;
 	uint8_t *pt = heap_caps_malloc(len + 1, MALLOC_CAP_SPIRAM);
-	if (!pt) return;
+	if (!pt) {
+		ESP_LOGE(TAG, "no memory for a frame of %u bytes", (unsigned)len); /* the next one will not authenticate */
+		return;
+	}
 	int n = proto_open(&ch, data, len, pt); /* only this task opens frames */
 	if (n < 0) {
 		ESP_LOGW(TAG, "frame does not authenticate");
