@@ -230,7 +230,13 @@ static void play_run(void *arg)
 		play_cut = false;
 		bool ok = codec_open(&spk, bsp_audio_codec_speaker_init);
 		int vol = -1;
-		if (ok) app_post(EV_SPEECH, 1, NULL);
+		if (ok) {
+			/* the library's curve ends at 0 dB, too quiet for this speaker: 70 (the default) is its old top, the rest
+			 * is gain that clips the loudest speech */
+			esp_codec_dev_vol_map_t map[] = {{.vol = 0, .db_value = -40.0f}, {.vol = 70, .db_value = 0.0f}, {.vol = 100, .db_value = 12.0f}};
+			esp_codec_dev_set_vol_curve(spk, &(esp_codec_dev_vol_curve_t){.vol_map = map, .count = 3});
+			app_post(EV_SPEECH, 1, NULL);
+		}
 		else audio_hush();
 		/* a pause in the speech (yena works on) of over half a second lets the speaker go */
 		for (int quiet = 0; ok && !play_cut && quiet < 500;) {

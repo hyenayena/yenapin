@@ -11,7 +11,7 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   think, speak, and make a face with a short line of text when something is wrong. A tap of the key silences the
   speech, or stops the answer when nothing is being said. Tool permissions still come as cards to touch; a question is
   answered by touch or by voice. When the module cannot work (no models, no key) the pin keeps its eyes and says why.
-  A recording is at most 60 s. Volume is in the settings.
+  A recording is at most 60 s. Volume is in the settings: 70 (the default) is as loud as the speech goes without distortion, above it the loudest words may rasp.
 - Keyboard (when yena has no voice module, and for Wi-Fi and addresses): QWERTY and Ukrainian rows (messages only, a key switches) shaped to the round screen. A key shows big above your finger while you press it and types when you lift it, so you can slide to the right one. Shift (once), digits and symbols.
 - Chat: messages and answers in a scrolling column, the answer as it is written, what the chat is doing, a stop button and a spinning ring while it works.
   The column stops at the band with the buttons, so scrolling draws only what shows; an answer being written follows
