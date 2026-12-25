@@ -42,6 +42,7 @@ static bool lit = false; /* the first frame is on the panel: until then it stays
 
 static lv_obj_t *chat_scr, *chat_list, *chat_live, *chat_act, *chat_title, *chat_dot, *chat_ring, *chat_stop;
 static lv_obj_t *kb_scr;
+static lv_obj_t *conn_scr; /* empty: nothing under the home while the pin connects (ui_connect) */
 static eyes_layout_t screen_eyes = EYES_TOP;
 static lv_style_t st_anim;
 
@@ -149,6 +150,7 @@ static void hide_under_home(void)
 static bool dive_waiting; /* the screen went dark for a screen to come (dive_into) */
 static void dive_reveal(void);
 static void set_home(bool on);
+static void conn_left(bool chat);
 
 /* Shows a screen at once: no fade (a screen fading in shows what is under it). */
 static void load(lv_obj_t *scr, eyes_layout_t eyes)
@@ -165,8 +167,9 @@ static void load(lv_obj_t *scr, eyes_layout_t eyes)
 	}
 	lv_screen_load(scr);
 	hide_under_home();
-	if (old && old != chat_scr) lv_obj_delete_async(old);
+	if (old && old != chat_scr && old != conn_scr) lv_obj_delete_async(old);
 	if (dive_waiting) dive_reveal();
+	if (scr != conn_scr) conn_left(scr == chat_scr);
 	if (voice_on && !home && scr == chat_scr) set_home(true);
 }
 
@@ -248,6 +251,9 @@ static lv_obj_t *upd_page, *yena_page, *yena_text;
 static void box_reset(void);
 static void bat_page_update(void);
 static lv_timer_t *wifi_pulse, *yena_pulse;
+static int conn_page = HOME_WIFI; /* the page of what the pin connects to now */
+static bool conn_auto;            /* the home stands on it by itself (nobody turned the page): it moves on by itself too */
+static lv_timer_t *conn_timer;
 static int wifi_st = -1, wifi_step;
 static int pan;
 
@@ -306,6 +312,7 @@ static void pan_to(int to)
 static void pan_reset(void)
 {
 	if (wifi_page) lv_anim_delete(wifi_page, pan_exec);
+	conn_auto = false;
 	set_pan(0);
 }
 
@@ -331,8 +338,53 @@ void ui_home(bool on)
 
 bool ui_home_active(void) { return home; }
 
+/* ---------- connecting: the home's own pages ---------- */
+
+#define CONN_LINGER_MS 1200 /* the paw all lit is seen before the chat comes */
+
+void ui_connect(home_page_t page, bool show)
+{
+	lock();
+	if (conn_timer) lv_timer_delete(conn_timer);
+	conn_timer = NULL;
+	bool follow = show || !home || conn_auto, turn = home;
+	load(conn_scr, EYES_TOP);
+	if (!home) set_home(true);
+	conn_page = page;
+	if (follow) {
+		if (turn) pan_to(-SCR * page);
+		else set_pan(-SCR * page);
+		conn_auto = true;
+	}
+	unlock();
+}
+
+static void conn_over_cb(lv_timer_t *t)
+{
+	(void)t;
+	conn_timer = NULL;
+	if (!home || !conn_auto) return;
+	conn_auto = false;
+	if (voice_on) pan_to(0);
+	else set_home(false);
+}
+
+/* Another screen came while the home stood on the page of the connection: the chat in a moment, the rest at once. */
+static void conn_left(bool chat)
+{
+	if (!home || !conn_auto) return;
+	if (!chat) {
+		set_home(false);
+	} else if (!conn_timer) {
+		conn_timer = lv_timer_create(conn_over_cb, CONN_LINGER_MS, NULL);
+		lv_timer_set_repeat_count(conn_timer, 1);
+	}
+}
+
 #define HOME_AFTER_MS 60000
 static uint32_t dark_after_ms = SCREEN_OFF_DEFAULT * 1000;
+#define PAIR_LIT_MS (10u * 60 * 1000) /* yena takes a code for 10 minutes */
+static bool pairing; /* a pairing code shows under the paw */
 
 /* The screen lights up and the character comes back (also when it was only on its way out). */
 static void wake(void)
@@ -498,12 +550,14 @@ static void idle_timer_cb(lv_timer_t *t)
 	/* a page of the home stays as long as it is looked at (it went back to the eyes after a while: the battery or an
 	 * update being waited for went away); only the screen going dark brings the eyes back */
 	/* No dim step: full brightness until the character walks off into the pin, then dark (AMOLED burn-in). */
-	if (!dimmed && !leaving && idle > dark_after_ms) {
+	/* A pairing code is read and typed elsewhere: it stays lit for as long as it lives. */
+	if (!dimmed && !leaving && idle > (pairing ? LV_MAX(dark_after_ms, PAIR_LIT_MS) : dark_after_ms)) {
 		leaving = true;
 		eyes_leave();
 	} else if (leaving && idle < 1000) {
 		wake();
-	} else if (leaving && eyes_gone()) {
+	} else if (leaving && (eyes_gone() || pan != 0)) {
+		/* on another page of the home the eyes are held (eyes_pan) and nobody would see them walk: dark at once */
 		leaving = false;
 		dimmed = true;
 		pan_reset(); /* it comes back on the eyes */
@@ -556,8 +610,15 @@ void ui_button(void)
 		wake();
 	} else {
 		lv_display_trigger_activity(NULL);
-		/* with voice there is nothing under the eyes: the key brings them back from any of the home's pages */
-		set_home(!home || (voice_on && lv_screen_active() == chat_scr));
+		if (lv_screen_active() == conn_scr && home && pan == 0) {
+			/* connecting: from the eyes to what it is at */
+			pan_to(-SCR * conn_page);
+			conn_auto = true;
+		} else {
+			/* with voice or while connecting there is nothing under the eyes: the key brings them back from any of the
+			 * home's pages */
+			set_home(!home || lv_screen_active() == conn_scr || (voice_on && lv_screen_active() == chat_scr));
+		}
 	}
 	unlock();
 }
@@ -627,36 +688,6 @@ void ui_wake(void)
 	lock();
 	lv_display_trigger_activity(NULL);
 	if (dimmed || leaving) wake();
-	unlock();
-}
-
-/* ---------- status ---------- */
-
-void ui_status(const char *icon, const char *title, const char *text, bool spinner,
-		const char *b1, menu_item_t i1, const char *b2, menu_item_t i2)
-{
-	lock();
-	lv_obj_t *s = new_screen();
-	lv_obj_t *col = lv_obj_create(s);
-	lv_obj_remove_style_all(col);
-	lv_obj_set_size(col, 360, LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_row(col, 12, 0);
-	lv_obj_align(col, LV_ALIGN_TOP_MID, 0, TOP + 8);
-	(void)icon;
-	if (title) label(col, title, f_title, C_TEXT, 340);
-	if (text) label(col, text, f_body, C_DIM, 320);
-	if (spinner) {
-		lv_obj_t *sp = lv_spinner_create(col);
-		lv_obj_set_size(sp, 30, 30);
-		lv_obj_set_style_arc_color(sp, lv_color_hex(C_DIM), LV_PART_INDICATOR);
-		lv_obj_set_style_arc_opa(sp, LV_OPA_TRANSP, 0);
-		lv_obj_set_style_arc_width(sp, 3, LV_PART_INDICATOR);
-	}
-	if (b1) menu_button(col, b1, i1, 220, C_FAINT, C_TEXT);
-	if (b2) menu_button(col, b2, i2, 220, C_FAINT, C_TEXT);
-	load(s, EYES_TOP);
 	unlock();
 }
 
@@ -977,31 +1008,6 @@ void ui_text(text_purpose_t purpose, const char *title, const char *initial, boo
 	unlock();
 }
 
-/* ---------- pairing ---------- */
-
-void ui_pairing(const char *code, const char *server)
-{
-	char shown[20], cmd[48];
-	snprintf(shown, sizeof(shown), "%.4s %.4s %.4s", code, code + 4, code + 8);
-	snprintf(cmd, sizeof(cmd), "pin pair %.4s-%.4s-%.4s", code, code + 4, code + 8);
-	lock();
-	lv_obj_t *s = new_screen();
-	lv_obj_t *col = lv_obj_create(s);
-	lv_obj_remove_style_all(col);
-	lv_obj_set_size(col, 380, LV_SIZE_CONTENT);
-	lv_obj_set_flex_flow(col, LV_FLEX_FLOW_COLUMN);
-	lv_obj_set_flex_align(col, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-	lv_obj_set_style_pad_row(col, 10, 0);
-	lv_obj_align(col, LV_ALIGN_TOP_MID, 0, TOP);
-	label(col, "To pair, run in Yena", f_small, C_DIM, 320);
-	label(col, cmd, f_body, C_TEXT, 360);
-	label(col, shown, f_big, C_ACCENT, 380);
-	label(col, server, f_small, C_DIM, 300);
-	menu_button(col, "Server", MENU_SERVER, 160, C_FAINT, C_TEXT);
-	load(s, EYES_TOP);
-	unlock();
-}
-
 /* ---------- menu ---------- */
 
 static void bright_cb(lv_event_t *e)
@@ -1117,7 +1123,6 @@ void ui_menu(const char *fw, int brightness, int volume, int screen_off, int fps
 	label(list, "Settings", f_small, C_DIM, 0);
 	menu_button(list, LV_SYMBOL_EDIT "  New chat", MENU_NEW_CHAT, 300, C_FAINT, C_TEXT);
 	menu_button(list, LV_SYMBOL_EYE_OPEN "  Emotions", MENU_EMOTIONS, 300, C_FAINT, C_TEXT);
-	menu_button(list, LV_SYMBOL_HOME "  Server", MENU_SERVER, 300, C_FAINT, C_TEXT);
 	slider_row(list, "Brightness", 5, brightness, bright_cb);
 	if (voice_on) slider_row(list, "Volume", 0, volume, volume_cb);
 	screen_off_row(list, screen_off);
@@ -2180,6 +2185,7 @@ static void swipe_read(lv_indev_t *indev, lv_indev_data_t *data)
 		}
 		if (!sw.engaged && abs(dy) > 16 && abs(dy) > 2 * abs(dx)) {
 			sw.engaged = true;
+			conn_auto = false;
 			lv_indev_wait_release(indev);
 			lv_anim_delete(wifi_page, pan_exec);
 			/* the whole way from the touch counts (it was all one swipe): the page catches up with the finger */
@@ -2214,6 +2220,7 @@ static void swipe_read(lv_indev_t *indev, lv_indev_data_t *data)
 		int dx = x - sw.x0, dy = y - sw.y0;
 		if (sw.pager && !sw.engaged && abs(dy) > 40 && abs(dy) > 2 * abs(dx)) {
 			sw.engaged = true;
+			conn_auto = false;
 			sw.dx = dy;
 			sw.vy = dy < 0 ? -1 : 1;
 		}
@@ -2349,6 +2356,7 @@ static void dive_late(lv_timer_t *t)
 {
 	(void)t;
 	dive_timer = NULL;
+	if (lv_screen_active() == conn_scr) set_home(true); /* nothing under the home to show */
 	if (dive_waiting) dive_reveal();
 }
 
@@ -2418,8 +2426,9 @@ static void build_wifi_page(void)
  * whichever way it has turned. Parts 0..4 are the paw (the palm, the toes), 5 the big pad, 6 + i the pad of toe i,
  * from left to right. */
 static const prop_paint_t PAW_FUR = {0x3A1E00, 0xFFC233, 0xE58A10, 0x9A5006, 0xFFF6CF};
-static const prop_paint_t PAD_LIT = {0x5A1420, 0xFF7E93, 0xE0506A, 0x9C2C42, 0xFFE3E8};
-static const prop_paint_t PAD_UNLIT = {0x3A1E00, 0x6B4A22, 0x54381A, 0x3B2610, 0x8D6A3A};
+/* lit: dark pads; unlit: only a trace of them in the fur */
+static const prop_paint_t PAD_LIT = {0x160A05, 0x44291D, 0x331E15, 0x23140D, 0xC9A58C};
+static const prop_paint_t PAD_UNLIT = {0xC98A1E, 0xF3B838, 0xD9901A, 0x9A5E0C, 0xFFDC85};
 #define PAW_W 264
 #define PAW_H 252
 #define PAW_DEPTH 24
@@ -2428,6 +2437,10 @@ static const prop_paint_t PAD_UNLIT = {0x3A1E00, 0x6B4A22, 0x54381A, 0x3B2610, 0
 static prop_t *paw_prop;
 static int yena_lit = -2, yena_shown = -2;
 static bool yena_busy;
+static lv_obj_t *pair_box, *pair_cmd, *pair_code, *pair_server; /* the pairing code under a smaller paw */
+#define PAW_Y (-14)
+#define PAW_PAIR_Y (-118)
+#define PAW_PAIR_SCALE 0.6f
 
 static void paw_light(int lit)
 {
@@ -2489,14 +2502,60 @@ static void build_yena_page(void)
 	paw_build_prop(yena_page);
 	lv_obj_t *paw = prop_obj(paw_prop);
 	if (paw) {
-		lv_obj_align(paw, LV_ALIGN_CENTER, 0, -14);
+		lv_obj_align(paw, LV_ALIGN_CENTER, 0, PAW_Y);
 		lv_obj_add_event_cb(paw, yena_open_cb, LV_EVENT_CLICKED, NULL);
 	}
 	yena_text = label(yena_page, "", f_title, C_TEXT, 320);
 	lv_obj_align(yena_text, LV_ALIGN_TOP_MID, 0, 350);
 	lv_obj_t *hint = label(yena_page, "Tap for the server", f_small, C_DIM, 0);
 	lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 390);
+	pair_box = lv_obj_create(yena_page);
+	lv_obj_remove_style_all(pair_box);
+	lv_obj_set_size(pair_box, 400, LV_SIZE_CONTENT);
+	lv_obj_remove_flag(pair_box, LV_OBJ_FLAG_SCROLLABLE | LV_OBJ_FLAG_CLICKABLE);
+	lv_obj_set_flex_flow(pair_box, LV_FLEX_FLOW_COLUMN);
+	lv_obj_set_flex_align(pair_box, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+	lv_obj_set_style_pad_row(pair_box, 8, 0);
+	lv_obj_align(pair_box, LV_ALIGN_TOP_MID, 0, 214);
+	label(pair_box, "To pair, run in Yena", f_small, C_DIM, 320);
+	pair_cmd = label(pair_box, "", f_body, C_TEXT, 400);
+	pair_code = label(pair_box, "", f_big, C_ACCENT, 400);
+	pair_server = label(pair_box, "", f_small, C_DIM, 300);
+	lv_label_set_long_mode(pair_server, LV_LABEL_LONG_MODE_DOTS);
+	lv_obj_set_height(pair_server, 24); /* one line: DOTS wraps first */
+	lv_obj_add_flag(pair_box, LV_OBJ_FLAG_HIDDEN);
 	set_pan(pan);
+}
+
+void ui_pairing(const char *code, const char *server)
+{
+	lock();
+	bool on = code && code[0], was = pair_box && !lv_obj_has_flag(pair_box, LV_OBJ_FLAG_HIDDEN);
+	if (pair_box && on) {
+		char shown[20], cmd[48];
+		snprintf(shown, sizeof(shown), "%.4s %.4s %.4s", code, code + 4, code + 8);
+		snprintf(cmd, sizeof(cmd), "pin pair %.4s-%.4s-%.4s", code, code + 4, code + 8);
+		if (strcmp(lv_label_get_text(pair_code), shown) != 0) {
+			lv_label_set_text(pair_code, shown);
+			lv_label_set_text(pair_cmd, cmd);
+		}
+		if (!was) lv_label_set_text(pair_server, server);
+	}
+	if (pair_box && on != was) {
+		pairing = on;
+		if (on) lv_display_trigger_activity(NULL); /* its time starts now */
+		lv_obj_t *paw = prop_obj(paw_prop);
+		prop_scale(paw_prop, on ? PAW_PAIR_SCALE : 1);
+		if (paw) lv_obj_align(paw, LV_ALIGN_CENTER, 0, on ? PAW_PAIR_Y : PAW_Y);
+		if (on) {
+			lv_obj_remove_flag(pair_box, LV_OBJ_FLAG_HIDDEN);
+			lv_obj_add_flag(yena_text, LV_OBJ_FLAG_HIDDEN);
+		} else {
+			lv_obj_add_flag(pair_box, LV_OBJ_FLAG_HIDDEN);
+			lv_obj_remove_flag(yena_text, LV_OBJ_FLAG_HIDDEN);
+		}
+	}
+	unlock();
 }
 
 void ui_yena_state(int lit, bool busy, const char *text)
@@ -3157,7 +3216,10 @@ void ui_wifi_state(wifi_ui_t st, const char *ssid)
 		}
 	}
 	if (wifi_name) {
-		const char *t = st == WIFI_UI_UP ? (ssid && ssid[0] ? ssid : "Connected") : st == WIFI_UI_JOINING ? "Looking for Wi-Fi" : "No Wi-Fi";
+		char joining[48];
+		snprintf(joining, sizeof(joining), "Joining %s", ssid ? ssid : "");
+		const char *t = st == WIFI_UI_UP ? (ssid && ssid[0] ? ssid : "Connected")
+				: st == WIFI_UI_OFF ? "No Wi-Fi" : ssid && ssid[0] ? joining : "Looking for Wi-Fi";
 		if (strcmp(lv_label_get_text(wifi_name), t) != 0) lv_label_set_text(wifi_name, t);
 	}
 	unlock();
@@ -3165,7 +3227,7 @@ void ui_wifi_state(wifi_ui_t st, const char *ssid)
 
 /* ---------- init ---------- */
 
-void ui_init(int brightness, bool home_first)
+void ui_init(int brightness)
 {
 	power_display_start();
 	bright = brightness;
@@ -3181,6 +3243,8 @@ void ui_init(int brightness, bool home_first)
 	f_title = ttf(true, 28, &lv_font_montserrat_28);
 	f_big = ttf(true, 40, &lv_font_montserrat_40);
 	build_chat();
+	conn_scr = new_screen();
+	lv_screen_load(conn_scr);
 	/* Under every screen: black, so nothing light shows through while a screen slides away. */
 	lv_obj_set_style_bg_color(lv_layer_bottom(), lv_color_black(), 0);
 	lv_obj_set_style_bg_opa(lv_layer_bottom(), LV_OPA_COVER, 0);
@@ -3196,7 +3260,7 @@ void ui_init(int brightness, bool home_first)
 	build_settings_page();
 	build_update_page();
 	eyes_init();
-	set_home(home_first);
+	set_home(true);
 	eyes_mark_font(f_big);
 	hook_touch();
 	lv_timer_create(idle_timer_cb, 500, NULL);
@@ -3208,7 +3272,6 @@ void ui_init(int brightness, bool home_first)
 	lv_display_add_event_cb(lv_display_get_default(), flush_ev, LV_EVENT_FLUSH_WAIT_START, NULL);
 	lv_display_add_event_cb(lv_display_get_default(), flush_ev, LV_EVENT_FLUSH_WAIT_FINISH, NULL);
 	unlock();
-	ui_status(NULL, "Yena pin", "Starting", true, NULL, 0, NULL, 0);
 }
 
 /* Called by LVGL's task once a whole frame is drawn: the panel lights up on it and the character walks in. */

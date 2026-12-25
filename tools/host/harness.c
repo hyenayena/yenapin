@@ -98,7 +98,7 @@ static void swipe(int y)
 int main(void)
 {
 	(void)fb;
-	ui_init(60, false);
+	ui_init(60);
 	ui_start();
 	ui_battery((battery_t){.known = true, .percent = 72}); ui_battery_est((battery_est_t){320, 4000});
 	step("init"); run(300);
@@ -233,19 +233,35 @@ int main(void)
 	ui_ask_tool("h1", "Bash", "ls", "d"); run(600); shot("home_ask"); ui_ask_close("h1"); run(600);
 	ui_button(); run(800); step("button: ui"); ui_button(); run(800); step("button: home");
 	ui_home(false); run(300);
-	/* Boot: several status screens in quick succession, then the chat, then a status again at once. */
-	ui_status(NULL, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);
-	ui_status(NULL, "Connecting to Yena", "https://x", true, "Server", MENU_SERVER, "Wi-Fi", MENU_WIFI);
-	run(50);
-	ui_chat_show();
-	ui_status(NULL, "Connecting to Yena", "https://x", true, "Server", MENU_SERVER, "Wi-Fi", MENU_WIFI);
-	run(400);
-	ui_chat_show();
-	run(400);
-	step("boot screens");
-	for (int i = 0; i < 20; i++) { ui_status(NULL, "A", "b", i & 1, NULL, 0, NULL, 0); if (i % 3 == 0) ui_chat_show(); run(i * 7); }
-	ui_chat_show(); run(500);
-	step("status storm");
+	/* Connecting: from the networks to the logo, on to the paw, the pairing code, the keyboard over it, the chat. */
+	ui_wifi_list(NULL); run(300); shot("conn_list"); printf("networks: home %d\n", ui_home_active());
+	ui_wifi_state(WIFI_UI_JOINING, "Home network"); ui_connect(HOME_WIFI, false); run(700); shot("conn_wifi");
+	ui_wifi_state(WIFI_UI_UP, "Home network"); ui_yena_state(1, true, "Looking for Yena"); ui_connect(HOME_YENA, false); run(700); shot("conn_yena");
+	ui_yena_state(2, true, "Pairing with Yena"); ui_pairing("ABCDEFGH2345", "https://yena.example.com/a/very/long/address"); ui_connect(HOME_YENA, true); run(700); shot("conn_pairing");
+	for (int i = 0; i < 40; i++) { ui_pairing("ABCDEFGH2345", "https://yena.example.com/a/very/long/address"); ui_connect(HOME_YENA, false); run(10000); }
+	shot("conn_pairing_400s"); printf("pairing after 400 s: dark %d\n", ui_dark());
+	for (int k = 0; k < 6; k++) { run(43000); printf("idle %u ms, dark %d\n", (unsigned)lv_display_get_inactive_time(NULL), ui_dark()); }
+	printf("pairing after 660 s: dark %d\n", ui_dark());
+	tx = 233; ty = 440; run(60); tx = -1; run(1500); ui_connect(HOME_YENA, true); run(500);
+	ui_button(); run(700); shot("conn_key_eyes"); ui_button(); run(700); shot("conn_key_back");
+	{
+		int b0 = nev;
+		tx = 233; ty = 120; run(40); tx = -1; run(300);
+		printf("paw tap: %s\n", nev > b0 && evs[nev - 1].t == EV_UI_MENU && evs[nev - 1].i == MENU_SERVER ? "opens the server" : "NOTHING");
+	}
+	ui_text(TEXT_SERVER, "Yena server address", "https://", false); run(900); printf("server: home %d\n", ui_home_active());
+	ui_connect(HOME_YENA, false); run(500);
+	ui_pairing(NULL, NULL); ui_yena_state(4, false, "Connected to Yena"); ui_chat_show(); run(400); shot("conn_online");
+	printf("online: home %d, ", ui_home_active()); run(1500); printf("then %d\n", ui_home_active());
+	/* a page the user turned to stays */
+	ui_connect(HOME_WIFI, false); run(400);
+	tx = 233; ty = 380; run(40); for (int y = 380; y >= 160; y -= 20) { ty = y; run(20); } tx = -1; run(600);
+	tx = 233; ty = 380; run(40); for (int y = 380; y >= 160; y -= 20) { ty = y; run(20); } tx = -1; run(600);
+	ui_connect(HOME_YENA, false); ui_chat_show(); run(1600); shot("conn_other_page"); printf("another page: home %d\n", ui_home_active());
+	ui_home(false); run(300);
+	for (int i = 0; i < 20; i++) { ui_connect(i & 1 ? HOME_WIFI : HOME_YENA, false); if (i % 3 == 0) ui_chat_show(); if (i % 5 == 0) ui_wifi_list(NULL); run(i * 7); }
+	ui_chat_show(); run(1500); ui_home(false); run(300);
+	step("connecting");
 	ui_chat_add(true, "hello 😀"); ui_chat_add(false, "hi there"); ui_chat_delta("writing"); run(300); shot("chat");
 	ui_menu("0.2.0", 60, 70, 90, 30); run(300); shot("menu"); step("menu");
 	{ /* the menu scrolled to its choice rows */

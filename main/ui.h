@@ -35,8 +35,8 @@ typedef enum {
 	CHAT_RUNNING,
 } chat_state_t;
 
-/* Builds the UI with the panel dark; home_first: the pin is set up and starts on its eyes. */
-void ui_init(int brightness, bool home_first);
+/* Builds the UI with the panel dark, on the eyes. */
+void ui_init(int brightness);
 /* Lights the panel on the first whole frame and lets the character walk in (after the emotion is chosen). */
 void ui_start(void);
 /* The panel is lit and the character has walked in. */
@@ -53,14 +53,15 @@ void ui_empty(int percent);
 void ui_home(bool on);
 bool ui_home_active(void);
 /* Wi-Fi on the home's second page (a swipe left from the eyes): its logo lit when up, waves going out while it
- * looks for a known network, faint without one; a tap opens the networks (EV_UI_MENU MENU_WIFI). */
+ * looks for a known network or joins a picked one (ssid), faint without one; a tap opens the networks (EV_UI_MENU MENU_WIFI). */
 typedef enum {
 	WIFI_UI_OFF,
 	WIFI_UI_JOINING,
 	WIFI_UI_UP,
 } wifi_ui_t;
 void ui_wifi_state(wifi_ui_t st, const char *ssid);
-/* The link to yena on the home's third page: a yellow paw whose pads light up like the waves of the Wi-Fi logo. lit:
+/* The link to yena on the home's third page: a yellow paw whose pads turn dark one after
+ * the other, as the waves of the Wi-Fi logo light up. lit:
  * -1 no server set, 0 only the big pad (no Wi-Fi), then a toe for each step of the link: 1 Wi-Fi, 2 yena answers,
  * 3 the keys agreed, 4 online; busy: the next toe blinks (the pin is working on that step). A tap opens the server's
  * address (EV_UI_MENU MENU_SERVER). */
@@ -69,10 +70,17 @@ void ui_yena_state(int lit, bool busy, const char *text);
 void ui_button(void);
 
 /* Every ui_* call below takes the display lock itself: call them from the app task only. */
-void ui_status(const char *icon, const char *title, const char *text, bool spinner,
-		const char *b1, menu_item_t i1, const char *b2, menu_item_t i2);
+/* The pin connects: the home on the page of the step it is at, with nothing under it (the key goes between it and the
+ * eyes). It opens over any other screen and follows from Wi-Fi to yena; when the user is on another page of the home
+ * it stays there, unless show. The next screen (ui_chat_show, ui_text, ...) takes its place. */
+typedef enum {
+	HOME_WIFI = 1,
+	HOME_YENA = 2,
+} home_page_t;
+void ui_connect(home_page_t page, bool show);
 void ui_wifi_list(const wifi_scan_t *scan);
 void ui_text(text_purpose_t purpose, const char *title, const char *initial, bool password);
+/* The pairing code under the paw on the home (NULL or "": none). */
 void ui_pairing(const char *code, const char *server);
 /* Seconds without touches before the screen goes dark, until the menu sets another time. */
 #define SCREEN_OFF_DEFAULT 90

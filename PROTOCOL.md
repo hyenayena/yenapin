@@ -9,7 +9,7 @@ Primitives: X25519, HKDF-SHA256, HMAC-SHA256, ChaCha20-Poly1305 (IETF, 12-byte n
 The pin has no key yet. It makes a code of 12 characters from `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (60 bits, a new one every 9 minutes), shows it, and connects:
 
 1. pin → `{"t":"pair","v":1,"id":"<16 hex, random>","e":"<pin ephemeral X25519>","fw":"x.y.z"}`
-2. yena → `{"t":"pair-wait","e":"<yena ephemeral X25519>"}` (at most 4 pins wait at once; a full list answers `error` `busy`)
+2. yena → `{"t":"pair-wait","e":"<yena ephemeral X25519>"}` (at most 4 pins wait at once; a full list answers `error` `busy`; a new wait from the same address takes the place of the old one, which gets `error` `replaced`)
 3. Both: `ss = X25519`, `okm = HKDF(salt = code as ASCII, ikm = ss, info = "yenapin-pair-v1" ‖ e_pin ‖ e_yena, 96)`, `kd = okm[0..32]`, `ky = okm[32..64]`, `dk = okm[64..96]`.
 4. pin → `{"t":"pair-proof","m":"<HMAC(kd, \"device\")>"}`
 5. The user types `pin pair <code> [name]` in yena (user-only). yena finds the waiting pin whose proof matches the code, gives it an id (`p` + 12 hex), stores `dk` in the account store (kind `pin`, account `pin-<name>`), and sends

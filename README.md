@@ -42,9 +42,12 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   toggles back, and a minute without touches returns to the eyes (not while an ask, a confirmation, the keyboard or
   an update is open). Asks come up over the eyes. The first press or touch on a dark screen only wakes it.
 - The home's pages, a swipe up or down: the eyes, Wi-Fi, the link to yena, the battery, the settings, the updates. The link
-  is a yellow 3D paw whose pads light up like the waves of the Wi-Fi logo, a step each: the big pad (a server is set),
+  is a yellow 3D paw whose pads turn dark as the waves of the Wi-Fi logo light up, a step each: the big pad (a server is set),
   then the toes from left to right: Wi-Fi, yena answers, the keys agreed, online. The toe of the step under way blinks;
-  a tap opens the server's address.
+  a tap opens the server's address. A tap on the Wi-Fi logo opens the networks. These two pages are the only screens
+  of connecting: while the pin is being set up or has lost the connection, the home stands on the one it is at and
+  goes on to the next by itself, then to the chat; the pairing code shows under the paw,
+  steady through reconnects and lit for its 10 minutes.
 - Back: swipe from the left edge (the screen follows your finger); there are no Back buttons.
 - The character lives inside the pin: after 90 s without touches (Settings → Screen off after: 30 s to 10 min; no dim step before) it looks to one side and walks
   out past the edge of the screen, bobbing with its steps, and the screen goes dark (AMOLED burn-in). A touch, the
@@ -53,7 +56,7 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - Sleep: once the screen is dark the pin sleeps deeply: Wi-Fi and the connection to yena are off, the panel and the
   touch are in their sleep modes, nothing is polled; only the top key (PWR) wakes it. It then starts again on its
   eyes and joins Wi-Fi and yena in the background (the chat comes back with `sync`). A running update keeps the screen lit;
-  an unconfirmed update and a shown pairing code keep it up, dark, until they end. So does a talk: recording and
+  an unconfirmed update keeps it up, dark, until it ends. So does a talk: recording and
   speaking keep the screen lit, and the pin stays up while the chat still works on what was said (until half an hour
   passes without news from it). While awake the connection is pinged once a minute.
 - Keys: the top one (PWR, the AXP2101's power key, which the board also brings to GPIO3, high while pressed) wakes
@@ -86,7 +89,7 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 
 ## Layout
 - `main/main.c` the app task: one queue of events from the UI, Wi-Fi, the link and OTA, and the screen state machine
-- `main/ui.c` LVGL screens: status, Wi-Fi list, keyboard, pairing, chat, settings, asks, the update's pizza
+- `main/ui.c` LVGL screens: the home's pages, Wi-Fi list, keyboard, chat, settings, asks, the update's pizza
 - `main/audio.c` the microphones and the speaker: a recording streamed to yena, speech played from a buffer; `main/talk_key.c` the lower key
 - `main/wifi.c` scan, join, remembered networks, reconnects
 - `main/link.c` the WebSocket to yena, pairing and the sealed session; `main/proto.c` the cryptography

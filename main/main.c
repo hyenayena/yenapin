@@ -65,6 +65,7 @@ static struct {
 	bool box_wait; /* the box asked while yena was not connected (just woken, reconnecting): asked once it is */
 } update;
 static esp_timer_handle_t retry_timer;
+static bool joining = false; /* a picked network is being joined (pending_ssid) */
 static bool have_net = false; /* a network is remembered: Wi-Fi keeps looking for it while it is not up */
 static bool sleep_wanted = false; /* the screen went dark; the pin sleeps as soon as nothing keeps it up */
 
@@ -317,14 +318,14 @@ static void show_chat(void)
 static void show_link(void)
 {
 	screen = S_LINK;
-	ui_status(NULL, "Connecting to Yena", server, true, "Server", MENU_SERVER, "Wi-Fi", MENU_WIFI);
+	ui_connect(HOME_YENA, false);
 }
 
 static void show_main(void)
 {
 	if (!wifi_is_up()) {
 		screen = S_WIFI_JOIN;
-		ui_status(LV_SYMBOL_WIFI, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);
+		ui_connect(HOME_WIFI, false);
 	} else if (!server[0]) {
 		screen = S_TEXT;
 		ui_text(TEXT_SERVER, "Yena server address", "https://", false);
@@ -332,7 +333,7 @@ static void show_main(void)
 		show_chat();
 	} else if (pair_code[0] && !link_paired()) {
 		screen = S_PAIRING;
-		ui_pairing(pair_code, server);
+		ui_connect(HOME_YENA, false);
 	} else {
 		show_link();
 	}
@@ -397,7 +398,6 @@ static bool normalize_server(const char *in, char *out, size_t len)
 static void connect_server(void)
 {
 	online = false;
-	pair_code[0] = 0;
 	drop_all_asks();
 	link_start(server);
 }
@@ -412,9 +412,10 @@ static void maybe_sleep(void)
 		sleep_wanted = false; /* woken meanwhile */
 		return;
 	}
-	/* An update downloads or waits for yena to confirm it (a restart before that rolls it back); a pairing code is
-	 * being typed into yena; a talk is under way: these keep the pin up, dark, until they end. */
-	if (screen == S_OTA || ota_running() || ota_pending() || screen == S_PAIRING || talking()) return;
+	/* An update downloads or waits for yena to confirm it (a restart before that rolls it back); a talk is under way:
+	 * these keep the pin up, dark, until they end. (A pairing code keeps the screen lit for as long as it lives: ui.c;
+	 * when it goes dark after that, nobody is typing the code any more.) */
+	if (screen == S_OTA || ota_running() || ota_pending() || talking()) return;
 	ESP_LOGI(TAG, "idle: sleeping");
 	link_stop();
 	power_sleep();
@@ -524,16 +525,19 @@ static void on_link_state(link_state_t st, char *text)
 {
 	switch (st) {
 	case LINK_CONNECTING:
+		/* while pairing, the code stays on screen through a reconnect: the link offers the same one again */
+		if (pair_code[0] && !link_paired()) break;
 		if (screen != S_CHAT && screen != S_MENU && screen != S_TEXT) show_link();
 		break;
-	case LINK_PAIRING:
-		ui_home(false); /* the code has to be seen */
+	case LINK_PAIRING: {
+		bool fresh = strcmp(pair_code, text ? text : "") != 0;
 		strlcpy(pair_code, text ? text : "", sizeof(pair_code));
-		if (screen != S_TEXT && screen != S_MENU) {
+		if (screen != S_TEXT && (screen != S_MENU || ui_home_active()) && (fresh || screen != S_WIFI_LIST)) {
 			screen = S_PAIRING;
-			ui_pairing(pair_code, server);
+			ui_connect(HOME_YENA, fresh); /* a new code has to be seen */
 		}
 		break;
+	}
 	case LINK_PAIRED:
 		pair_code[0] = 0;
 		ESP_LOGI(TAG, "Paired with Yena");
@@ -583,7 +587,8 @@ static void on_text_done(text_purpose_t purpose, char *text)
 	switch (purpose) {
 	case TEXT_WIFI_PASS:
 		screen = S_WIFI_JOIN;
-		ui_status(LV_SYMBOL_WIFI, pending_ssid, "Connecting", true, NULL, 0, NULL, 0);
+		joining = true;
+		ui_connect(HOME_WIFI, false);
 		wifi_connect(pending_ssid, text, true);
 		break;
 	case TEXT_SERVER: {
@@ -596,6 +601,7 @@ static void on_text_done(text_purpose_t purpose, char *text)
 		bool changed = strcmp(next, server) != 0;
 		strlcpy(server, next, sizeof(server));
 		store_set_str("server", server);
+		if (changed) pair_code[0] = 0;
 		if (changed && link_paired()) link_forget();
 		show_link();
 		if (wifi_is_up()) connect_server();
@@ -736,9 +742,18 @@ static bool update_drops(app_event_t *ev)
 	}
 }
 
-/* The paw on the home: its toes are the steps of the link (ui.h). */
+/* The logo on the home. */
+static void show_wifi(void)
+{
+	if (joining) ui_wifi_state(WIFI_UI_JOINING, pending_ssid);
+	else if (wifi_is_up()) ui_wifi_state(WIFI_UI_UP, wifi_ssid());
+	else ui_wifi_state(have_net ? WIFI_UI_JOINING : WIFI_UI_OFF, NULL);
+}
+
+/* The paw on the home: its toes are the steps of the link (ui.h); under it the pairing code while there is one. */
 static void show_yena(void)
 {
+	ui_pairing(wifi_is_up() && !link_paired() ? pair_code : NULL, server);
 	if (!server[0]) ui_yena_state(-1, false, "No Yena server");
 	else if (!wifi_is_up()) ui_yena_state(0, have_net, "Waiting for Wi-Fi");
 	else if (link_online()) ui_yena_state(4, false, "Connected to Yena");
@@ -764,7 +779,8 @@ static void handle(app_event_t *ev)
 				if (strcmp(nets[k].ssid, ssid) == 0) pass = nets[k].pass;
 			}
 			screen = S_WIFI_JOIN;
-			ui_status(LV_SYMBOL_WIFI, ssid, "Connecting", true, NULL, 0, NULL, 0);
+			joining = true;
+			ui_connect(HOME_WIFI, false);
 			wifi_connect(ssid, pass, true);
 		}
 		break;
@@ -823,7 +839,6 @@ static void handle(app_event_t *ev)
 	case EV_UI_BACK:
 		/* A swipe from the left edge: one step back. */
 		if (screen == S_EYES) on_menu(MENU_OPEN);
-		else if (screen == S_WIFI_LIST && !wifi_is_up()) ESP_LOGI(TAG, "Pick a network first");
 		else if (screen != S_OTA && screen != S_CHAT) show_main();
 		break;
 	case EV_UI_EMOTION:
@@ -871,6 +886,7 @@ static void handle(app_event_t *ev)
 		if (screen == S_WIFI_LIST) ui_wifi_list(ev->data);
 		break;
 	case EV_WIFI_UP:
+		joining = false;
 		have_net = true;
 		ESP_LOGI(TAG, "Wi-Fi connected");
 		if (!server[0]) show_main();
@@ -888,6 +904,7 @@ static void handle(app_event_t *ev)
 		if (screen == S_LINK || screen == S_PAIRING) show_main();
 		break;
 	case EV_WIFI_FAIL:
+		joining = false;
 		ESP_LOGI(TAG, "%s", ev->i == 15 || ev->i == 202 || ev->i == 204 ? "Wrong password" : "Could not connect");
 		show_wifi_list();
 		break;
@@ -929,7 +946,7 @@ static void handle(app_event_t *ev)
 		break;
 	}
 	free(ev->data);
-	ui_wifi_state(wifi_is_up() ? WIFI_UI_UP : have_net ? WIFI_UI_JOINING : WIFI_UI_OFF, wifi_ssid());
+	show_wifi();
 	show_yena();
 	show_talk();
 }
@@ -952,8 +969,8 @@ void app_main(void)
 	store_net_t nets[1];
 	have_net = store_nets(nets, 1) > 0;
 
-	/* A set-up pin starts on its eyes: the panel lights on them and the character walks in; the button opens the rest. */
-	ui_init(brightness, have_net && server[0]);
+	/* The pin starts on its eyes: the panel lights on them and the character walks in; the button opens the rest. */
+	ui_init(brightness);
 	battery_start();
 	if (empty) go_empty(&bat);
 	screen_off = store_get_i32("screenoff", SCREEN_OFF_DEFAULT);
@@ -979,13 +996,14 @@ void app_main(void)
 	talk_key_init();
 	ESP_LOGI(TAG, "yenapin %s (reset %d, wake causes 0x%lx)", fw(), esp_reset_reason(), (unsigned long)esp_sleep_get_wakeup_causes());
 
-	ui_wifi_state(have_net ? WIFI_UI_JOINING : WIFI_UI_OFF, NULL);
+	show_wifi();
 	show_yena();
 	if (have_net) {
 		screen = S_WIFI_JOIN;
-		ui_status(LV_SYMBOL_WIFI, "Wi-Fi", "Connecting", true, "Networks", MENU_WIFI, NULL, 0);
+		ui_connect(HOME_WIFI, !server[0]);
 		wifi_auto();
 	} else {
+		ui_home(false);
 		show_wifi_list();
 	}
 

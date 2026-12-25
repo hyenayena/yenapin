@@ -257,10 +257,13 @@ static void on_ws(void *arg, esp_event_base_t base, int32_t id, void *data)
 		else send_pair();
 		app_post(EV_LINK_STEP, 0, NULL);
 		break;
-	case WEBSOCKET_EVENT_DISCONNECTED:
+	case WEBSOCKET_EVENT_DISCONNECTED: /* the client connects again by itself */
 	case WEBSOCKET_EVENT_CLOSED:
 		hs = HS_NONE;
-		if (running) app_post(EV_LINK_STATE, LINK_OFFLINE, NULL);
+		if (!running) break;
+		app_post(EV_LINK_STATE, LINK_OFFLINE, NULL);
+		/* closed by yena (a pairing code that ran out, a restart): the client has ended, the app starts a new one */
+		if (id == WEBSOCKET_EVENT_CLOSED) app_post(EV_LINK_STATE, LINK_ERROR, app_strdup("Yena closed the connection"));
 		break;
 	case WEBSOCKET_EVENT_DATA:
 		if (d->op_code == 0x08 || d->op_code == 0x09 || d->op_code == 0x0A) break;
