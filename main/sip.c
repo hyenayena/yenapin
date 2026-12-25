@@ -3,28 +3,31 @@
 #include "sip.h"
 #include "eyes.h"
 
-/* The straw stands on the bottom edge in the middle; its top is in the mouth. All of it is drawn in one small object
- * under the eyes, so a frame redraws no more than that. */
-#define CX 60            /* the middle of the object */
+/* A cup peeks out at the bottom edge, where the USB port is, a straw goes from it to the mouth. All of it is drawn in
+ * one object under the eyes, so a frame redraws no more than that. */
+#define CX 72            /* the middle of the object */
 #define W (2 * CX)
-#define TOP_Y 316        /* the object's top on the screen */
+#define TOP_Y 298        /* the object's top on the screen */
 #define H (LV_VER_RES - TOP_Y)
-#define MOUTH_Y 32       /* the mouth's middle, in the object */
-#define STRAW_W 28
+#define MOUTH_Y 28       /* the mouth's middle, in the object */
+#define STRAW_W 22
 #define GLASS 3          /* the straw's wall */
+#define CUP_Y 92         /* the cup's rim */
+#define CUP_HALF 60      /* its half width there */
+#define CUP_TAPER 0.17f  /* narrower by this much each pixel down, each side */
 
 #define C_SKIN 0xF8FCF8  /* the eyes' white */
 #define C_WALL 0xD5E4EE
 #define C_INSIDE 0x1B242C
-#define C_DRINK 0xFFB81F
-#define C_LIGHT 0xFFE08A
-#define C_BLUSH 0xFF6F83
+#define C_DRINK 0x4CD964
+#define C_DEEP 0x2FB34A
+#define C_LIGHT 0xB6F5C0
 
 #define SIP_S 2.5f       /* a drink, three gulps */
 #define REST_S 1.9f      /* then a look around */
 #define GULPS 3
 
-static lv_obj_t *obj, *blush[2];
+static lv_obj_t *obj;
 static lv_timer_t *timer;
 static sip_t (*want)(void);
 static bool shown;
@@ -34,6 +37,8 @@ static float in;    /* the straw: 0 below the edge .. 1 in the mouth */
 static float mouth; /* 0 none .. 1 whole */
 static float level; /* the drink in the straw: 0 .. 1 */
 static float suck;  /* how hard it drinks now, 0..1 */
+static float cup = 0.6f; /* the drink in the cup, 0..1 */
+static float wob;   /* its surface's swing */
 static int64_t last_us;
 
 static float clamp01(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
@@ -67,29 +72,72 @@ static bool gulp(int i, float *k)
 	return state == SIP_DRINK && *k > 0 && *k < 1;
 }
 
+static void line(lv_layer_t *l, float x1, float y1, float x2, float y2, int w, uint32_t color, int opa)
+{
+	lv_draw_line_dsc_t d;
+	lv_draw_line_dsc_init(&d);
+	lv_area_t o;
+	lv_obj_get_coords(obj, &o);
+	d.color = lv_color_hex(color);
+	d.width = w;
+	d.opa = opa;
+	d.round_start = d.round_end = 1;
+	d.p1.x = o.x1 + x1;
+	d.p1.y = o.y1 + y1;
+	d.p2.x = o.x1 + x2;
+	d.p2.y = o.y1 + y2;
+	lv_draw_line(l, &d);
+}
+
+/* The cup's half width y pixels under its rim. */
+static float cup_half(float y) { return CUP_HALF - 4 - CUP_TAPER * y; }
+
 static void draw_cb(lv_event_t *e)
 {
 	lv_layer_t *l = lv_event_get_layer(e);
-	float top = MOUTH_Y - 2 + (1 - ease(in)) * (H - MOUTH_Y + 8); /* the straw's top */
-	const float len = H - MOUTH_Y;
+	float off = (1 - ease(in)) * (H - MOUTH_Y + 8); /* how far below its place it all is */
+	float top = MOUTH_Y - 2 + off, rim = CUP_Y + off;
+	const float len = CUP_Y - MOUTH_Y + 22; /* a gulp's way: from the drink to the mouth */
 	float k;
 	if (top < H) {
-		box(l, CX, top, STRAW_W, H - top + 12, 6, C_WALL, 255);
+		/* the drink in the cup, row by row (the cup narrows), its surface swinging */
+		float surf = rim + 16 + (1 - cup) * 34;
+		for (float y = surf; y < H; y += 2) box(l, CX, y, 2 * cup_half(y - rim), 2, 0, C_DEEP, 255);
+		float s = 1.5f * sinf(wob);
+		box(l, CX, surf - 5 + s, 2 * cup_half(surf - rim) - 2, 10, LV_RADIUS_CIRCLE, C_DRINK, 255);
+		/* the straw: into the drink */
+		float foot = H + 12;
+		box(l, CX, top, STRAW_W, foot - top, 6, C_WALL, 255);
 		for (int i = 0; i < GULPS; i++)
-			if (gulp(i, &k)) box(l, CX, H - 18 - k * (len - 22), STRAW_W + 10 * sinf(k * (float)M_PI), 36, LV_RADIUS_CIRCLE, C_WALL, 255);
-		box(l, CX, top + GLASS, STRAW_W - 2 * GLASS, H - top + 12, 4, C_INSIDE, 255);
-		float drink = top + GLASS + (1 - level) * (H - top);
-		box(l, CX, drink, STRAW_W - 2 * GLASS, H - drink + 12, 4, C_DRINK, 255);
+			if (gulp(i, &k)) box(l, CX, rim + 8 - k * len, STRAW_W + 9 * sinf(k * (float)M_PI), 28, LV_RADIUS_CIRCLE, C_WALL, 255);
+		box(l, CX, top + GLASS, STRAW_W - 2 * GLASS, foot - top, 4, C_INSIDE, 255);
+		float drink = top + GLASS + (1 - level) * (surf - top);
+		box(l, CX, drink, STRAW_W - 2 * GLASS, foot - drink, 4, C_DRINK, 255);
 		for (int i = 0; i < GULPS; i++) {
 			if (!gulp(i, &k)) continue;
-			float y = H - 18 - k * (len - 22);
-			box(l, CX, y + GLASS, STRAW_W - 2 * GLASS + 10 * sinf(k * (float)M_PI), 36 - 2 * GLASS, LV_RADIUS_CIRCLE, C_DRINK, 255);
+			float y = rim + 8 - k * len;
+			box(l, CX, y + GLASS, STRAW_W - 2 * GLASS + 9 * sinf(k * (float)M_PI), 28 - 2 * GLASS, LV_RADIUS_CIRCLE, C_DRINK, 255);
 			/* bubbles in it */
-			box(l, CX + 3, y + 9, 6, 6, LV_RADIUS_CIRCLE, C_LIGHT, 255);
-			box(l, CX - 3, y + 20, 4, 4, LV_RADIUS_CIRCLE, C_LIGHT, 255);
+			box(l, CX + 3, y + 7, 5, 5, LV_RADIUS_CIRCLE, C_LIGHT, 255);
+			box(l, CX - 3, y + 16, 4, 4, LV_RADIUS_CIRCLE, C_LIGHT, 255);
 		}
-		/* the light on the glass */
-		box(l, CX - 6, top + 10, 3, H - top, 2, 0xFFFFFF, 150);
+		box(l, CX - 5, top + 9, 3, foot - top, 2, 0xFFFFFF, 140); /* the light on the straw */
+		/* bubbles coming up in the cup */
+		static const float BUB[][3] = {{-34, 0.1f, 7}, {30, 0.45f, 6}, {-20, 0.75f, 5}, {42, 0.9f, 4}};
+		for (int i = 0; i < 4; i++) {
+			float p = BUB[i][1] + wob * 0.07f;
+			p -= floorf(p);
+			float y = H + 4 - p * (H + 4 - surf - 6);
+			if (y < H) box(l, CX + BUB[i][0] * 0.8f + 2 * sinf(wob + i), y, BUB[i][2], BUB[i][2], LV_RADIUS_CIRCLE, C_LIGHT, 200);
+		}
+		/* the cup itself: its sides, a light on it, the rim round everything */
+		float low = H + 4 - rim;
+		line(l, CX - cup_half(0), rim + 6, CX - cup_half(low), rim + low, 4, C_WALL, 255);
+		line(l, CX + cup_half(0), rim + 6, CX + cup_half(low), rim + low, 4, C_WALL, 255);
+		line(l, CX - cup_half(16) + 11, rim + 20, CX - cup_half(low) + 11, rim + low, 5, 0xFFFFFF, 90);
+		float side = CUP_HALF - STRAW_W / 2;
+		box(l, CX - CUP_HALF + side / 2, rim, side, 10, 5, C_SKIN, 255);
+		box(l, CX + CUP_HALF - side / 2, rim, side, 10, 5, C_SKIN, 255);
 	}
 	if (mouth < 0.05f) return;
 	float m = ease(mouth);
@@ -120,11 +168,8 @@ static void draw_cb(lv_event_t *e)
 static void show(bool on)
 {
 	shown = on;
-	for (int i = 0; i < 3; i++) {
-		lv_obj_t *o = i < 2 ? blush[i] : obj;
-		if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
-		else lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-	}
+	if (on) lv_obj_remove_flag(obj, LV_OBJ_FLAG_HIDDEN);
+	else lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
 	lv_timer_set_period(timer, on ? 25 : 250);
 }
 
@@ -177,19 +222,10 @@ static void tick(lv_timer_t *tm)
 		done = in <= 0 && mouth <= 0;
 	}
 	eyes_sip(look, state == SIP_DRINK || state == SIP_FULL ? clamp01(in * 2) : 0);
-	int o = (int)(210 * mouth * clamp01(in * 2 + (state == SIP_FULL)) * (state == SIP_FULL ? 1 : 0.55f + 0.45f * suck)) & ~7;
-	if (state == SIP_UNPLUGGED) o = 0;
-	for (int i = 0; i < 2; i++)
-		if (lv_obj_get_style_bg_opa(blush[i], 0) != o) lv_obj_set_style_bg_opa(blush[i], o, 0);
-	/* at rest nothing moves: nothing to redraw */
-	static float drawn[5];
-	float cur[5] = {in, mouth, level, suck, state == SIP_DRINK && t < SIP_S ? t : -(float)state};
-	bool same = true;
-	for (int i = 0; i < 5; i++) {
-		same &= cur[i] == drawn[i];
-		drawn[i] = cur[i];
-	}
-	if (!same) lv_obj_invalidate(obj);
+	/* the drink swings while it drinks; at rest it calms down */
+	wob += dt * (state == SIP_DRINK ? 2.5f + 4 * suck : 2);
+	if (wob > 200 * (float)M_PI) wob -= 200 * (float)M_PI;
+	lv_obj_invalidate(obj);
 	if (done) {
 		state = SIP_NO;
 		eyes_sip(0, 0);
@@ -200,23 +236,14 @@ static void tick(lv_timer_t *tm)
 void sip_init(lv_obj_t *parent, sip_t (*w)(void))
 {
 	want = w;
-	for (int i = 0; i < 3; i++) {
-		lv_obj_t *o = lv_obj_create(parent);
-		lv_obj_remove_style_all(o);
-		lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-		lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
-		if (i < 2) {
-			blush[i] = o;
-			lv_obj_set_size(o, 56, 22);
-			lv_obj_align(o, LV_ALIGN_TOP_MID, i ? 122 : -122, 326);
-			lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
-			lv_obj_set_style_bg_color(o, lv_color_hex(C_BLUSH), 0);
-		} else {
-			obj = o;
-			lv_obj_set_size(o, W, H);
-			lv_obj_align(o, LV_ALIGN_TOP_MID, 0, TOP_Y);
-			lv_obj_add_event_cb(o, draw_cb, LV_EVENT_DRAW_MAIN, NULL);
-		}
-	}
+	obj = lv_obj_create(parent);
+	lv_obj_remove_style_all(obj);
+	lv_obj_remove_flag(obj, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+	lv_obj_add_flag(obj, LV_OBJ_FLAG_HIDDEN);
+	lv_obj_set_size(obj, W, H);
+	lv_obj_align(obj, LV_ALIGN_TOP_MID, 0, TOP_Y);
+	lv_obj_add_event_cb(obj, draw_cb, LV_EVENT_DRAW_MAIN, NULL);
 	timer = lv_timer_create(tick, 250, NULL);
 }
+
+void sip_cup(int pct) { cup = clamp01(0.15f + pct * 0.0085f); }

@@ -860,7 +860,7 @@ static void tick_body(lv_timer_t *t)
 		}
 		spring(&sp[p], goal, omega, z, dt);
 	}
-	spring(&lay_y, lay_ty - (home_layout ? 30 * sip_up : 0), 9, 1, dt);
+	spring(&lay_y, lay_ty - (home_layout ? 46 * sip_up : 0), 9, 1, dt);
 	spring(&lay_s, lay_ts, 9, 1, dt);
 	breath_t += dt;
 	breath = sinf(breath_t * 2 * (float)M_PI / 4.2f) * 0.012f;

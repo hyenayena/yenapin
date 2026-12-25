@@ -1723,6 +1723,7 @@ static sip_t sip_want(void)
 {
 	if (!home || pan != 0 || dimmed || leaving || turning || !lit || !eyes_here() || eyes_mooded() || waiting()) return SIP_NO;
 	if (!bat.known || !bat.power) return SIP_UNPLUGGED;
+	sip_cup(100 - bat.percent);
 	return bat.charging ? SIP_DRINK : SIP_FULL;
 }
 
