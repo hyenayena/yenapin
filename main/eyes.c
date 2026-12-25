@@ -829,9 +829,9 @@ static void tick_body(lv_timer_t *t)
 	if (sip_look > 0) {
 		tgx += (0 - tgx) * sip_look;
 		tgy += (0.8f - tgy) * sip_look;
-		target[P_CROSS] += (0.4f - target[P_CROSS]) * sip_look;
-		target[P_BOTTOM] = fmaxf(target[P_BOTTOM], 0.14f * sip_look);
-		target[P_TOP] = fmaxf(target[P_TOP], 0.2f * sip_look);
+		target[P_CROSS] += (0.45f - target[P_CROSS]) * sip_look;
+		target[P_BOTTOM] = fmaxf(target[P_BOTTOM], 0.2f * sip_look);
+		target[P_TOP] *= 1 - sip_look;
 	}
 	if (now < look_until) {
 		tgx = look_x;

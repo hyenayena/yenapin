@@ -10,7 +10,7 @@
 #define TOP_Y 316        /* the object's top on the screen */
 #define H (LV_VER_RES - TOP_Y)
 #define MOUTH_Y 32       /* the mouth's middle, in the object */
-#define STRAW_W 24
+#define STRAW_W 28
 #define GLASS 3          /* the straw's wall */
 
 #define C_SKIN 0xF8FCF8  /* the eyes' white */
@@ -27,7 +27,8 @@
 static lv_obj_t *obj, *blush[2];
 static lv_timer_t *timer;
 static sip_t (*want)(void);
-static sip_t state; /* what it is doing; SIP_NO: nothing shows */
+static bool shown;
+static sip_t state; /* what it is doing; SIP_NO: on its way out of sight, then nothing */
 static float t;     /* seconds in the state */
 static float in;    /* the straw: 0 below the edge .. 1 in the mouth */
 static float mouth; /* 0 none .. 1 whole */
@@ -118,6 +119,7 @@ static void draw_cb(lv_event_t *e)
 
 static void show(bool on)
 {
+	shown = on;
 	for (int i = 0; i < 3; i++) {
 		lv_obj_t *o = i < 2 ? blush[i] : obj;
 		if (on) lv_obj_remove_flag(o, LV_OBJ_FLAG_HIDDEN);
@@ -133,7 +135,7 @@ static void tick(lv_timer_t *tm)
 	float dt = LV_CLAMP(0, (now - last_us) / 1e6f, 0.1f);
 	last_us = now;
 	sip_t w = want();
-	if (state == SIP_NO) {
+	if (!shown) {
 		if (w != SIP_DRINK) return;
 		in = mouth = level = suck = 0;
 		show(true);
@@ -175,7 +177,7 @@ static void tick(lv_timer_t *tm)
 		done = in <= 0 && mouth <= 0;
 	}
 	eyes_sip(look, state == SIP_DRINK || state == SIP_FULL ? clamp01(in * 2) : 0);
-	int o = (int)(150 * mouth * (state == SIP_FULL ? 1 : 0.55f + 0.45f * suck)) & ~7;
+	int o = (int)(210 * mouth * clamp01(in * 2 + (state == SIP_FULL)) * (state == SIP_FULL ? 1 : 0.55f + 0.45f * suck)) & ~7;
 	if (state == SIP_UNPLUGGED) o = 0;
 	for (int i = 0; i < 2; i++)
 		if (lv_obj_get_style_bg_opa(blush[i], 0) != o) lv_obj_set_style_bg_opa(blush[i], o, 0);
@@ -205,8 +207,8 @@ void sip_init(lv_obj_t *parent, sip_t (*w)(void))
 		lv_obj_add_flag(o, LV_OBJ_FLAG_HIDDEN);
 		if (i < 2) {
 			blush[i] = o;
-			lv_obj_set_size(o, 46, 20);
-			lv_obj_align(o, LV_ALIGN_TOP_MID, i ? 104 : -104, 326);
+			lv_obj_set_size(o, 56, 22);
+			lv_obj_align(o, LV_ALIGN_TOP_MID, i ? 122 : -122, 326);
 			lv_obj_set_style_radius(o, LV_RADIUS_CIRCLE, 0);
 			lv_obj_set_style_bg_color(o, lv_color_hex(C_BLUSH), 0);
 		} else {
