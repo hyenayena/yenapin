@@ -39,7 +39,7 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   that differ from the shown image are sent to the screen. Frames come on a fixed 30 per second schedule; big eyes on
   the home run at about 26–30 frames a second.
 - Home: a set-up pin shows only its eyes, big, until the top key (PWR) is pressed; the button
-  toggles back, and a minute without touches returns to the eyes (not while an ask, a confirmation, the keyboard or
+  toggles back (the screen fades into the dark and the eyes come out of it), and a minute without touches returns to the eyes (not while an ask, a confirmation, the keyboard or
   an update is open). Asks come up over the eyes. The first press or touch on a dark screen only wakes it.
 - The home's pages, a swipe up or down: the eyes, Wi-Fi, the link to yena, the battery, the settings, the updates. The link
   is a yellow 3D paw whose pads turn dark as the waves of the Wi-Fi logo light up, a step each: the big pad (a server is set),
@@ -52,7 +52,8 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - The character lives inside the pin: after 90 s without touches (Settings → Screen off after: 30 s to 10 min; no dim step before) it looks to one side and walks
   out past the edge of the screen, bobbing with its steps, and the screen goes dark (AMOLED burn-in). A touch, the
   button or an ask wakes the screen and it walks back in from the other side, settles and looks back where it came
-  from (also at power on); a touch while it is leaving calls it back.
+  from (also at power on); a touch while it is leaving calls it back. With Settings → Sleep animation → Fade the
+  screen fades into the dark instead and the eyes come out of it.
 - Sleep: once the screen is dark the pin sleeps deeply: Wi-Fi and the connection to yena are off, the panel and the
   touch are in their sleep modes, nothing is polled; only the top key (PWR) wakes it. It then starts again on its
   eyes and joins Wi-Fi and yena in the background (the chat comes back with `sync`). A running update keeps the screen lit;

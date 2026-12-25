@@ -38,6 +38,13 @@ static battery_t bat;
 static int bright = 80;
 static bool dimmed = false; /* the screen is dark */
 static bool leaving = false; /* the character is on its way out; the screen goes dark when it is gone */
+static bool sleep_fade = false; /* how the pin falls asleep: the screen fades (else the character walks off) */
+#define FADE_FULL 256
+#define FADE_TURN_MS 260  /* a screen into the dark, before the eyes */
+#define FADE_EYES_MS 600  /* the eyes out of the dark */
+#define FADE_SLEEP_MS 1200 /* into the sleep */
+static int32_t fade = FADE_FULL; /* the light of the screen now, of what is set */
+static bool turning; /* the screen fades, the eyes come after it (turn_to_eyes) */
 static bool lit = false; /* the first frame is on the panel: until then it stays dark (no flash of what it held) */
 
 static lv_obj_t *chat_scr, *chat_list, *chat_live, *chat_act, *chat_title, *chat_dot, *chat_ring, *chat_stop;
@@ -238,7 +245,41 @@ static lv_obj_t *round_list(lv_obj_t *parent)
 
 /* Brightness is a panel command on the display's SPI bus, which LVGL's task uses for every frame: call this only with
  * the display lock held (two tasks on the panel at once wait for each other forever). */
-static void apply_brightness(void) { bsp_display_brightness_set(dimmed || !lit ? 0 : bright); }
+static void apply_brightness(void)
+{
+	/* squared: even steps to the eye (light itself in even steps seems to jump near the dark) */
+	int v = (bright * fade * fade + FADE_FULL * FADE_FULL - 1) / (FADE_FULL * FADE_FULL);
+	bsp_display_brightness_set(dimmed || !lit ? 0 : v);
+}
+
+static void fade_exec(void *var, int32_t v)
+{
+	(void)var;
+	fade = v;
+	apply_brightness();
+}
+
+/* The whole screen glides to a level of light: 0 dark, FADE_FULL as bright as set; then done (may be NULL). */
+static void fade_to(int level, int ms, lv_anim_completed_cb_t done)
+{
+	lv_anim_delete(&fade, fade_exec);
+	lv_anim_t a;
+	lv_anim_init(&a);
+	lv_anim_set_var(&a, &fade);
+	lv_anim_set_exec_cb(&a, fade_exec);
+	lv_anim_set_values(&a, fade, level);
+	lv_anim_set_duration(&a, ms);
+	if (done) lv_anim_set_completed_cb(&a, done);
+	lv_anim_start(&a);
+}
+
+/* Full light at once, nothing pending. */
+static void fade_stop(void)
+{
+	lv_anim_delete(&fade, fade_exec);
+	fade = FADE_FULL;
+	turning = false;
+}
 
 /* ---------- the home: only the eyes ---------- */
 
@@ -318,6 +359,11 @@ static void pan_reset(void)
 
 static void set_home(bool on)
 {
+	/* something else came while the screen faded for the eyes: it stays, in full light */
+	if (turning) {
+		turning = false;
+		fade_to(FADE_FULL, FADE_TURN_MS, NULL);
+	}
 	home = on;
 	box_reset();
 	pan_reset();
@@ -337,6 +383,22 @@ void ui_home(bool on)
 }
 
 bool ui_home_active(void) { return home; }
+
+static void turn_dark_cb(lv_anim_t *a)
+{
+	(void)a;
+	turning = false;
+	set_home(true);
+	eyes_show();
+	fade_to(FADE_FULL, FADE_EYES_MS, NULL);
+}
+
+/* The key: what is on the screen fades into the dark and the eyes come out of it, already big and in their place. */
+static void turn_to_eyes(void)
+{
+	turning = true;
+	fade_to(0, FADE_TURN_MS, turn_dark_cb);
+}
 
 /* ---------- connecting: the home's own pages ---------- */
 
@@ -393,6 +455,14 @@ static void wake(void)
 	dimmed = false;
 	leaving = false;
 	eyes_pause(false);
+	if (sleep_fade) {
+		if (was_dark) eyes_show();
+		else eyes_arrive(); /* it may be on its way out: the choice was made meanwhile */
+		if (was_dark) fade = 0;
+		fade_to(FADE_FULL, FADE_EYES_MS, NULL);
+		return;
+	}
+	fade_stop();
 	if (was_dark) apply_brightness();
 	eyes_arrive();
 }
@@ -539,6 +609,23 @@ static void perf_log(void)
 	ESP_LOGI("perf", "%s", buf);
 }
 
+static void go_dark(void)
+{
+	leaving = false;
+	dimmed = true;
+	pan_reset(); /* it comes back on the eyes */
+	eyes_pause(true);
+	bsp_display_brightness_set(0);
+	/* The app puts the pin to sleep now, unless something must keep running. */
+	app_post(EV_UI_DARK, 0, NULL);
+}
+
+static void sleep_dark_cb(lv_anim_t *a)
+{
+	(void)a;
+	if (leaving) go_dark();
+}
+
 static void idle_timer_cb(lv_timer_t *t)
 {
 	perf_log();
@@ -553,18 +640,13 @@ static void idle_timer_cb(lv_timer_t *t)
 	/* A pairing code is read and typed elsewhere: it stays lit for as long as it lives. */
 	if (!dimmed && !leaving && idle > (pairing ? LV_MAX(dark_after_ms, PAIR_LIT_MS) : dark_after_ms)) {
 		leaving = true;
-		eyes_leave();
+		if (sleep_fade) fade_to(0, FADE_SLEEP_MS, sleep_dark_cb);
+		else eyes_leave();
 	} else if (leaving && idle < 1000) {
 		wake();
-	} else if (leaving && (eyes_gone() || pan != 0)) {
+	} else if (leaving && !lv_anim_get(&fade, fade_exec) && (eyes_gone() || pan != 0)) {
 		/* on another page of the home the eyes are held (eyes_pan) and nobody would see them walk: dark at once */
-		leaving = false;
-		dimmed = true;
-		pan_reset(); /* it comes back on the eyes */
-		eyes_pause(true);
-		bsp_display_brightness_set(0);
-		/* The app puts the pin to sleep now, unless something must keep running. */
-		app_post(EV_UI_DARK, 0, NULL);
+		go_dark();
 	} else if (dimmed && idle < 1000) {
 		wake();
 	}
@@ -590,6 +672,13 @@ void ui_fps(int fps)
 	unlock();
 }
 
+void ui_sleep_fade(bool on)
+{
+	lock();
+	sleep_fade = on;
+	unlock();
+}
+
 void ui_screen_off(int sec)
 {
 	lock();
@@ -610,14 +699,21 @@ void ui_button(void)
 		wake();
 	} else {
 		lv_display_trigger_activity(NULL);
-		if (lv_screen_active() == conn_scr && home && pan == 0) {
+		bool eyes = home && pan == 0;
+		if (turning) {
+			/* pressed again before it was dark: stays where it was */
+			turning = false;
+			fade_to(FADE_FULL, FADE_TURN_MS, NULL);
+		} else if (lv_screen_active() == conn_scr && eyes) {
 			/* connecting: from the eyes to what it is at */
 			pan_to(-SCR * conn_page);
 			conn_auto = true;
 		} else {
 			/* with voice or while connecting there is nothing under the eyes: the key brings them back from any of the
 			 * home's pages */
-			set_home(!home || lv_screen_active() == conn_scr || (voice_on && lv_screen_active() == chat_scr));
+			bool on = !home || lv_screen_active() == conn_scr || (voice_on && lv_screen_active() == chat_scr);
+			if (on && !eyes) turn_to_eyes();
+			else set_home(on);
 		}
 	}
 	unlock();
@@ -679,6 +775,7 @@ void ui_empty(int percent)
 	lv_obj_align(bat_l, LV_ALIGN_CENTER, 0, 40);
 	dimmed = false;
 	leaving = false;
+	fade_stop();
 	bsp_display_brightness_set(20);
 	unlock();
 }
@@ -1088,6 +1185,23 @@ static void fps_cb(lv_event_t *e)
 }
 
 /* "Frame rate": the fewer frames, the less the battery spends on the eyes and the props. */
+static void sleep_cb(lv_event_t *e)
+{
+	light_pick(lv_event_get_target_obj(e));
+	app_post(EV_UI_SLEEP_FADE, (int)(intptr_t)lv_event_get_user_data(e), NULL);
+}
+
+/* How it falls asleep: the character walks off and back in, or the screen fades and the eyes come out of the dark. */
+static void sleep_row(lv_obj_t *list)
+{
+	static const char *const NAMES[] = {"Walk", "Fade"};
+	lv_obj_t *row = choice_row(list, "Sleep animation");
+	for (int i = 0; i < 2; i++) {
+		lv_obj_t *b = button(row, NAMES[i], 140, 48, i == sleep_fade ? C_USER : C_FAINT, C_TEXT);
+		lv_obj_add_event_cb(b, sleep_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
+	}
+}
+
 static void fps_row(lv_obj_t *list, int fps)
 {
 	lv_obj_t *row = choice_row(list, "Frame rate");
@@ -1126,6 +1240,7 @@ void ui_menu(const char *fw, int brightness, int volume, int screen_off, int fps
 	slider_row(list, "Brightness", 5, brightness, bright_cb);
 	if (voice_on) slider_row(list, "Volume", 0, volume, volume_cb);
 	screen_off_row(list, screen_off);
+	sleep_row(list);
 	fps_row(list, fps);
 	lv_obj_t *db = button(list, debug ? "Debug mode: on" : "Debug mode: off", 300, 60, debug ? 0x0B2A14 : C_FAINT, debug ? C_TERM : C_TEXT);
 	lv_obj_add_event_cb(db, debug_cb, LV_EVENT_CLICKED, NULL);
@@ -1386,6 +1501,7 @@ static void ota_enter(void)
 	prop_hold(true);
 	dimmed = false;
 	leaving = false;
+	fade_stop();
 	apply_brightness();
 	ota_scr = new_screen();
 	ota_slice = lv_obj_create(ota_scr);
@@ -3280,6 +3396,12 @@ static void first_frame_cb(lv_event_t *e)
 {
 	lv_display_remove_event_cb_with_user_data(lv_event_get_target(e), first_frame_cb, NULL);
 	lit = true;
+	if (sleep_fade) {
+		fade = 0;
+		eyes_show();
+		fade_to(FADE_FULL, FADE_EYES_MS, NULL);
+		return;
+	}
 	apply_brightness();
 	eyes_arrive();
 }
@@ -3297,7 +3419,7 @@ void ui_start(void)
 bool ui_arrived(void)
 {
 	lock();
-	bool r = lit && eyes_here();
+	bool r = lit && eyes_here() && fade == FADE_FULL;
 	unlock();
 	return r;
 }

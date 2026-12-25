@@ -1044,6 +1044,18 @@ void eyes_settle(void)
 	last_us = esp_timer_get_time();
 }
 
+void eyes_show(void)
+{
+	/* the face goes on as it was */
+	lay_y.x = lay_ty;
+	lay_s.x = lay_ts;
+	lay_y.v = lay_s.v = 0;
+	drift.x = drift.v = 0;
+	look_until = 0;
+	away = HERE;
+	last_us = esp_timer_get_time();
+}
+
 void eyes_arrive(void)
 {
 	if (away == HERE || away == ARRIVING) return;

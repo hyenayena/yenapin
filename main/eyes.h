@@ -39,6 +39,8 @@ void eyes_leave(void);
 bool eyes_gone(void);
 /* It comes back from the depth, from the other side, opens its eyes and looks around; also cuts a leave short. */
 void eyes_arrive(void);
+/* It is there at once, in the layout's place and size (shown while the panel is dark). */
+void eyes_show(void);
 /* True while it is simply there (not leaving, gone or on its way in). */
 bool eyes_here(void);
 /* Moves the pair up (y < 0) by screen pixels with the home's page (past a screen height nothing is drawn). */

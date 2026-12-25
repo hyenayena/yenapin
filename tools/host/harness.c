@@ -16,7 +16,8 @@ static uint32_t tick_cb(void) { return (uint32_t)(now_us / 1000); }
 static int depth;
 bool bsp_display_lock(uint32_t ms) { (void)ms; depth++; return true; }
 void bsp_display_unlock(void) { depth--; }
-int bsp_display_brightness_set(int pct) { (void)pct; return 0; }
+static int panel_pct;
+int bsp_display_brightness_set(int pct) { panel_pct = pct; return 0; }
 
 static uint16_t fb[466 * 466];
 static uint16_t buf[466 * 60];
@@ -85,6 +86,13 @@ static void shot(const char *name)
 		fwrite(rgb, 1, 3, f);
 	}
 	fclose(f);
+}
+/* The panel's brightness, a number every ms_step, on one line. */
+static void light(const char *what, int n, int ms_step)
+{
+	printf("light, %s:", what);
+	for (int i = 0; i < n; i++) { run(ms_step); printf(" %d", panel_pct); }
+	printf(" (home %d, dark %d)\n", ui_home_active(), ui_dark());
 }
 static void step(const char *what) { printf("-- %s (flushes %ld, events %d)\n", what, flushes, nev); fflush(stdout); }
 
@@ -232,6 +240,25 @@ int main(void)
 	step("emotions on the home");
 	ui_ask_tool("h1", "Bash", "ls", "d"); run(600); shot("home_ask"); ui_ask_close("h1"); run(600);
 	ui_button(); run(800); step("button: ui"); ui_button(); run(800); step("button: home");
+	ui_home(false); run(300);
+	/* The key: the chat fades into the dark, the eyes come out of it; pressed again at once it stays. */
+	ui_chat_show(); run(600);
+	ui_button(); light("key, chat to eyes", 14, 70); shot("fade_eyes");
+	ui_button(); light("key, eyes to chat", 3, 70);
+	ui_button(); run(100); ui_button(); light("key twice", 8, 70);
+	ui_button(); run(100); ui_ask_tool("f1", "Bash", "ls", "d"); light("an ask while it fades", 8, 70); shot("fade_ask");
+	ui_ask_close("f1"); run(500);
+	/* Asleep with a fade and back; called back halfway; then the walk again. */
+	ui_menu("0.7.0", 60, 70, 90, 30); run(300);
+	ui_home(true); ui_sleep_fade(true); ui_wake(); run(85000);
+	for (int i = 0; i < 100 && panel_pct == 60; i++) run(100);
+	light("asleep", 12, 150); shot("fade_dark");
+	ui_button(); run(60); shot("fade_wake"); light("awake", 10, 70);
+	run(85000);
+	for (int i = 0; i < 100 && panel_pct == 60; i++) run(100);
+	run(400); ui_button(); light("called back", 10, 70);
+	ui_sleep_fade(false); run(85000); light("walks off", 14, 500);
+	ui_button(); light("walks in", 6, 300); shot("walk_in"); run(2000);
 	ui_home(false); run(300);
 	/* Connecting: from the networks to the logo, on to the paw, the pairing code, the keyboard over it, the chat. */
 	ui_wifi_list(NULL); run(300); shot("conn_list"); printf("networks: home %d\n", ui_home_active());

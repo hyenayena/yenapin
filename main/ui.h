@@ -44,12 +44,16 @@ bool ui_arrived(void);
 void ui_brightness(int pct);
 /* Seconds without touches before the character walks off and the screen goes dark (clamped to 15 s .. 1 h). */
 void ui_screen_off(int sec);
+/* How the pin falls asleep and wakes: the screen fades out and the eyes come out of the dark, or (false) the character
+ * walks off and back in. */
+void ui_sleep_fade(bool on);
 void ui_wake(void);
 /* The screen is dark (the character has walked off); on going dark the UI posts EV_UI_DARK. */
 bool ui_dark(void);
 /* The battery is empty: only a small dim sad face and the battery with its percent, over everything. */
 void ui_empty(int percent);
-/* The home shows only the eyes (asks still come up over it); the button toggles it, a minute untouched returns to it. */
+/* The home shows only the eyes (asks still come up over it); the button toggles it (the screen fades and the
+ * eyes come out of the dark), a minute untouched returns to it. */
 void ui_home(bool on);
 bool ui_home_active(void);
 /* Wi-Fi on the home's second page (a swipe left from the eyes): its logo lit when up, waves going out while it

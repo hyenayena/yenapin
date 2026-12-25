@@ -854,6 +854,10 @@ static void handle(app_event_t *ev)
 		store_set_i32("screenoff", screen_off);
 		ui_screen_off(screen_off);
 		break;
+	case EV_UI_SLEEP_FADE:
+		store_set_i32("sleepfade", ev->i);
+		ui_sleep_fade(ev->i != 0);
+		break;
 	case EV_UI_FPS:
 		fps = ev->i;
 		store_set_i32("fps", fps);
@@ -975,6 +979,7 @@ void app_main(void)
 	if (empty) go_empty(&bat);
 	screen_off = store_get_i32("screenoff", SCREEN_OFF_DEFAULT);
 	ui_screen_off(screen_off);
+	ui_sleep_fade(store_get_i32("sleepfade", 0) != 0);
 	fps = store_get_i32("fps", FPS_DEFAULT);
 	ui_fps(fps);
 	ui_debug(store_get_i32("debug", 0) != 0);
