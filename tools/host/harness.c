@@ -265,6 +265,7 @@ int main(void)
 		int faded = 0;
 		for (int i = 0; i < 20; i++) { run(95000); if (!ui_dark()) printf("not asleep\n"); faded += ui_slept_fade(); ui_button(); run(3000); }
 		printf("asleep 20 times: %d faded\n", faded);
+		ui_debug(true); run(200000); if (ui_dark()) { printf("asleep in debug mode\n"); return 1; } ui_debug(false); ui_button(); run(300);
 	}
 	ui_home(false); run(300);
 	/* Connecting: from the networks to the logo, on to the paw, the pairing code, the keyboard over it, the chat. */

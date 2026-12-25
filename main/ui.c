@@ -640,7 +640,8 @@ static void idle_timer_cb(lv_timer_t *t)
 	 * update being waited for went away); only the screen going dark brings the eyes back */
 	/* No dim step: full brightness until the character walks off into the pin, then dark (AMOLED burn-in). */
 	/* A pairing code is read and typed elsewhere: it stays lit for as long as it lives. */
-	if (!dimmed && !leaving && idle > (pairing ? LV_MAX(dark_after_ms, PAIR_LIT_MS) : dark_after_ms)) {
+	/* Debug mode: it never falls asleep (asleep it is gone from USB too). */
+	if (!debug && !dimmed && !leaving && idle > (pairing ? LV_MAX(dark_after_ms, PAIR_LIT_MS) : dark_after_ms)) {
 		leaving = true;
 		sleep_fade = esp_random() & 1; /* one or the other, by chance */
 		if (sleep_fade) fade_to(0, FADE_SLEEP_MS, sleep_dark_cb);
