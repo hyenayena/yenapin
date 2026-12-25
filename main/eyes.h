@@ -41,6 +41,11 @@ bool eyes_gone(void);
 void eyes_arrive(void);
 /* It is there at once, in the layout's place and size (shown while the panel is dark). */
 void eyes_show(void);
+/* It drinks through a straw under it (sip.c): look, 0..1, how much it looks down at the straw, content; up, 0..1, how far
+ * the pair makes room for the mouth. 0, 0: as ever. */
+void eyes_sip(float look, float up);
+/* True while a mood (listening, thinking, speaking) stands in for the chosen emotion. */
+bool eyes_mooded(void);
 /* True while it is simply there (not leaving, gone or on its way in). */
 bool eyes_here(void);
 /* Moves the pair up (y < 0) by screen pixels with the home's page (past a screen height nothing is drawn). */

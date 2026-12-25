@@ -11,6 +11,7 @@
 #include "ui.h"
 #include "emoji.h"
 #include "eyes.h"
+#include "sip.h"
 #include "prop.h"
 #include "perf.h"
 #include "esp_timer.h"
@@ -1844,6 +1845,14 @@ static eyes_layout_t want_layout(void)
 }
 
 /* Something on screen waits for the user: an ask, a confirmation, the keyboard or an update. */
+/* What the character does with the straw now (sip.h). */
+static sip_t sip_want(void)
+{
+	if (!home || pan != 0 || dimmed || leaving || turning || !lit || !eyes_here() || eyes_mooded() || waiting()) return SIP_NO;
+	if (!bat.known || !bat.power) return SIP_UNPLUGGED;
+	return bat.charging ? SIP_DRINK : SIP_FULL;
+}
+
 static bool waiting(void)
 {
 	lv_obj_t *act = lv_screen_active();
@@ -3370,6 +3379,7 @@ void ui_init(int brightness)
 	build_battery_page();
 	build_settings_page();
 	build_update_page();
+	sip_init(home_obj, sip_want);
 	eyes_init();
 	set_home(true);
 	eyes_mark_font(f_big);

@@ -347,6 +347,16 @@ void eyes_mood(const char *name)
 
 const char *eyes_current(void) { return chosen; }
 
+bool eyes_mooded(void) { return mooded; }
+
+static float sip_look, sip_up;
+
+void eyes_sip(float look, float up)
+{
+	sip_look = look;
+	sip_up = up;
+}
+
 static void load_builtin(const uint8_t *start, const uint8_t *end)
 {
 	cJSON *j = cJSON_ParseWithLength((const char *)start, end - start);
@@ -816,6 +826,13 @@ static void tick_body(lv_timer_t *t)
 		next_glance = now + (int64_t)(rnd(1.2f, 4.0f) * 1e6f);
 	}
 	float tgx = target[P_GX] + gaze_jx, tgy = target[P_GY] + gaze_jy;
+	if (sip_look > 0) {
+		tgx += (0 - tgx) * sip_look;
+		tgy += (0.8f - tgy) * sip_look;
+		target[P_CROSS] += (0.4f - target[P_CROSS]) * sip_look;
+		target[P_BOTTOM] = fmaxf(target[P_BOTTOM], 0.14f * sip_look);
+		target[P_TOP] = fmaxf(target[P_TOP], 0.2f * sip_look);
+	}
 	if (now < look_until) {
 		tgx = look_x;
 		tgy = look_y;
@@ -843,7 +860,7 @@ static void tick_body(lv_timer_t *t)
 		}
 		spring(&sp[p], goal, omega, z, dt);
 	}
-	spring(&lay_y, lay_ty, 9, 1, dt);
+	spring(&lay_y, lay_ty - (home_layout ? 30 * sip_up : 0), 9, 1, dt);
 	spring(&lay_s, lay_ts, 9, 1, dt);
 	breath_t += dt;
 	breath = sinf(breath_t * 2 * (float)M_PI / 4.2f) * 0.012f;
