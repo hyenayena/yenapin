@@ -1244,6 +1244,7 @@ void ui_menu(const char *fw, int brightness, int volume, int screen_off, int fps
 	fps_row(list, fps);
 	lv_obj_t *db = button(list, debug ? "Debug mode: on" : "Debug mode: off", 300, 60, debug ? 0x0B2A14 : C_FAINT, debug ? C_TERM : C_TEXT);
 	lv_obj_add_event_cb(db, debug_cb, LV_EVENT_CLICKED, NULL);
+	menu_button(list, LV_SYMBOL_REFRESH "  Pair again", MENU_PAIR, 300, C_FAINT, C_TEXT);
 	menu_button(list, LV_SYMBOL_TRASH "  Forget pairing", MENU_FORGET, 300, C_FAINT, C_BAD);
 	if (bat.known) {
 		snprintf(buf, sizeof(buf), "Battery %d%%%s", bat.percent, bat.charging ? ", charging" : bat.power ? ", on power" : "");
@@ -2554,6 +2555,8 @@ static const prop_paint_t PAD_UNLIT = {0xE09A22, 0xE09A22, 0xD28C18, 0xB87410, 0
 static prop_t *paw_prop;
 static int yena_lit = -2, yena_shown = -2;
 static bool yena_busy;
+static lv_obj_t *yena_hint;
+static bool pair_cancel; /* a tap on the paw gives the new pairing up */
 static lv_obj_t *pair_box, *pair_cmd, *pair_code, *pair_server; /* the pairing code under a smaller paw */
 #define PAW_Y (-14)
 #define PAW_PAIR_Y (-118)
@@ -2607,7 +2610,8 @@ static void yena_pulse_cb(lv_timer_t *t)
 static void yena_open_cb(lv_event_t *e)
 {
 	(void)e;
-	dive_into(MENU_SERVER);
+	if (pair_cancel) app_post(EV_UI_MENU, MENU_PAIR_CANCEL, NULL);
+	else dive_into(MENU_SERVER);
 }
 
 static void build_yena_page(void)
@@ -2624,7 +2628,7 @@ static void build_yena_page(void)
 	}
 	yena_text = label(yena_page, "", f_title, C_TEXT, 320);
 	lv_obj_align(yena_text, LV_ALIGN_TOP_MID, 0, 350);
-	lv_obj_t *hint = label(yena_page, "Tap for the server", f_small, C_DIM, 0);
+	lv_obj_t *hint = yena_hint = label(yena_page, "Tap for the server", f_small, C_DIM, 0);
 	lv_obj_align(hint, LV_ALIGN_TOP_MID, 0, 390);
 	pair_box = lv_obj_create(yena_page);
 	lv_obj_remove_style_all(pair_box);
@@ -2644,9 +2648,14 @@ static void build_yena_page(void)
 	set_pan(pan);
 }
 
-void ui_pairing(const char *code, const char *server)
+void ui_pairing(const char *code, const char *server, bool cancel)
 {
 	lock();
+	cancel = cancel && code && code[0];
+	if (yena_hint && cancel != pair_cancel) {
+		pair_cancel = cancel;
+		lv_label_set_text(yena_hint, cancel ? "Tap to cancel" : "Tap for the server");
+	}
 	bool on = code && code[0], was = pair_box && !lv_obj_has_flag(pair_box, LV_OBJ_FLAG_HIDDEN);
 	if (pair_box && on) {
 		char shown[20], cmd[48];

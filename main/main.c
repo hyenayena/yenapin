@@ -331,7 +331,7 @@ static void show_main(void)
 		ui_text(TEXT_SERVER, "Yena server address", "https://", false);
 	} else if (online) {
 		show_chat();
-	} else if (pair_code[0] && !link_paired()) {
+	} else if (pair_code[0] && link_pairing(NULL)) {
 		screen = S_PAIRING;
 		ui_connect(HOME_YENA, false);
 	} else {
@@ -526,7 +526,7 @@ static void on_link_state(link_state_t st, char *text)
 	switch (st) {
 	case LINK_CONNECTING:
 		/* while pairing, the code stays on screen through a reconnect: the link offers the same one again */
-		if (pair_code[0] && !link_paired()) break;
+		if (pair_code[0] && link_pairing(NULL)) break;
 		if (screen != S_CHAT && screen != S_MENU && screen != S_TEXT) show_link();
 		break;
 	case LINK_PAIRING: {
@@ -543,6 +543,7 @@ static void on_link_state(link_state_t st, char *text)
 		ESP_LOGI(TAG, "Paired with Yena");
 		break;
 	case LINK_ONLINE:
+		pair_code[0] = 0;
 		audio_new_link();
 		online = true;
 		voice_told = false;
@@ -673,6 +674,19 @@ static void on_menu(menu_item_t item)
 	case MENU_NEW_CHAT:
 		ui_confirm(CONFIRM_NEW_CHAT, "Start a new chat?", "New chat");
 		break;
+	case MENU_PAIR:
+	case MENU_PAIR_CANCEL:
+		if (!server[0] || !wifi_is_up()) {
+			show_main();
+			break;
+		}
+		end_talk();
+		pair_code[0] = 0;
+		link_stop();
+		link_pair_again(item == MENU_PAIR);
+		show_link();
+		connect_server();
+		break;
 	case MENU_FORGET:
 		ui_confirm(CONFIRM_FORGET, "Forget the pairing with Yena?", "Forget");
 		break;
@@ -753,11 +767,13 @@ static void show_wifi(void)
 /* The paw on the home: its toes are the steps of the link (ui.h); under it the pairing code while there is one. */
 static void show_yena(void)
 {
-	ui_pairing(wifi_is_up() && !link_paired() ? pair_code : NULL, server);
+	bool by_user;
+	bool pairing = link_pairing(&by_user);
+	ui_pairing(wifi_is_up() && pairing ? pair_code : NULL, server, by_user);
 	if (!server[0]) ui_yena_state(-1, false, "No Yena server");
 	else if (!wifi_is_up()) ui_yena_state(0, have_net, "Waiting for Wi-Fi");
 	else if (link_online()) ui_yena_state(4, false, "Connected to Yena");
-	else if (!link_paired() && link_step() == 2) ui_yena_state(2, true, "Pairing with Yena");
+	else if (pairing && link_step() == 2) ui_yena_state(2, true, "Pairing with Yena");
 	else ui_yena_state(LV_MAX(1, link_step()), true, link_step() < 2 ? "Looking for Yena" : "Connecting to Yena");
 }
 

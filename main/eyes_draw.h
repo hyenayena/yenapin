@@ -40,3 +40,9 @@ eye_rect_t eye_bounds(const eye_geo_t *g);
  * (0xAARRGGBB words, not premultiplied) with transparent pixels where the eye does not reach. Only small tiles near
  * an edge are worked out pixel by pixel; the rest are filled whole. */
 void eye_render(const eye_geo_t *g, void *buf, eye_rect_t rect, bool opaque);
+
+/* The same over the RGB565 image that shows the eye now, in the same box (at most EYE_INPLACE_W wide): only the pixels
+ * that differ are written, and diff is the box around them (x2 < x1 when nothing differs). Quicker than a second image
+ * and a comparison: the images are in PSRAM, whose speed is most of an eye's time. */
+#define EYE_INPLACE_W 256
+void eye_render_over(const eye_geo_t *g, uint16_t *img, eye_rect_t rect, eye_rect_t *diff);

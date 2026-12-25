@@ -48,6 +48,8 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   of connecting: while the pin is being set up or has lost the connection, the home stands on the one it is at and
   goes on to the next by itself, then to the chat; the pairing code shows under the paw,
   steady through reconnects and lit for its 10 minutes.
+- Pair again: Settings → Pair again shows a new code for `pin pair <code>`; Wi-Fi stays, and so does the old pairing
+  until the new one is done (a tap on the paw, a code nobody typed or a restart goes back to it).
 - Back: swipe from the left edge (the screen follows your finger); there are no Back buttons.
 - The character lives inside the pin: after 90 s without touches (Settings → Screen off after: 30 s to 10 min; no dim step before) it looks to one side and walks
   out past the edge of the screen, bobbing with its steps, and the screen goes dark (AMOLED burn-in). A touch, the

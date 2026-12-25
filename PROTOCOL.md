@@ -6,7 +6,7 @@ Primitives: X25519, HKDF-SHA256, HMAC-SHA256, ChaCha20-Poly1305 (IETF, 12-byte n
 
 ## Pairing (once per pin)
 
-The pin has no key yet. It makes a code of 12 characters from `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (60 bits, a new one every 9 minutes), shows it, and connects:
+The pin has no key yet, or pairs again. It makes a code of 12 characters from `0123456789ABCDEFGHJKMNPQRSTVWXYZ` (60 bits, a new one every 9 minutes), shows it, and connects:
 
 1. pin → `{"t":"pair","v":1,"id":"<16 hex, random>","e":"<pin ephemeral X25519>","fw":"x.y.z"}`
 2. yena → `{"t":"pair-wait","e":"<yena ephemeral X25519>"}` (at most 4 pins wait at once; a full list answers `error` `busy`; a new wait from the same address takes the place of the old one, which gets `error` `replaced`)
@@ -16,12 +16,14 @@ The pin has no key yet. It makes a code of 12 characters from `0123456789ABCDEFG
    `{"t":"paired","dev":"<id>","m":"<HMAC(ky, \"yena:\" + id)>"}`
 6. The pin checks `m`, stores `dev` and `dk` in NVS and goes on with the hello on the same connection.
 
+A pin that still has a key (Pair again in its settings, or yena answered `unknown-device`) adds `"was":"<its id>","wm":"<HMAC(dk, \"again:\" + e)>"` to step 1, `e` as the base64 it sends. When the proof holds, the new key takes the old one's place under the same name; yena takes the old one until the pin has used the new. The pin keeps its old key until step 6.
+
 A wait ends after 10 minutes (`error` `expired`); the pin then shows a new code. A passive listener learns nothing (the key needs the X25519 secret); an active one gets one guess at the code per pairing. Someone who poses as the server to the pin learns the pin's proof and could try the 2^60 codes offline: use `wss://` so the certificate rules that out.
 
 ## Session
 
 1. pin → `{"t":"hello","v":1,"dev":"<id>","e":"<ephemeral>","n":"<16 random bytes>"}`
-2. yena → `{"t":"hello","e":"<ephemeral>","n":"<16 random bytes>"}`, or `{"t":"error","code":"unknown-device"}` when it does not know the id (the pin erases its key and pairs again)
+2. yena → `{"t":"hello","e":"<ephemeral>","n":"<16 random bytes>"}`, or `{"t":"error","code":"unknown-device"}` when it does not know the id (the pin offers a code and keeps its key until a new one is agreed), `"unavailable"` when it cannot read the key now (the pin tries again)
 3. Both: `okm = HKDF(salt = dk, ikm = X25519, info = "yenapin-session-v1" ‖ len(dev) as one byte ‖ dev ‖ e_pin ‖ e_yena ‖ n_pin ‖ n_yena, 64)`; the pin sends with `okm[0..32]`, yena with `okm[32..64]`.
 4. Every later frame is binary: `ChaCha20-Poly1305(key, nonce = 4 zero bytes ‖ counter as 8 bytes little endian, no associated data)` over UTF-8 JSON, or over audio (first byte `0x01`, see Voice); each direction counts from 0. A frame that does not open ends the connection.
 5. The pin's first frame is `{"t":"auth","fw":"x.y.z","logs":<lines>,"push":true,"debug":false,"voice":true}`; yena answers `{"t":"ready","name":"<pin name>","logs":true,"debug":true}`. `logs` and `push` are about the pin's log (see Logs); `push` and the `logs` of `ready` are left out when false. `debug` in `auth` is the pin's debug mode; yena adds `debug` to `ready` only to change it (`pin debug`), and the pin stores the new mode as if it were set in its settings. `voice` says that the pin can talk (see Voice).

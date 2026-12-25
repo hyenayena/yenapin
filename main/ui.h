@@ -17,6 +17,8 @@ typedef enum {
 	MENU_SERVER,
 	MENU_NEW_CHAT,
 	MENU_FORGET,
+	MENU_PAIR,        /* pair again: a new code, the old pairing stays until it is used */
+	MENU_PAIR_CANCEL,
 	MENU_RETRY,
 	MENU_OPEN,
 	MENU_CHAT,
@@ -85,7 +87,7 @@ void ui_connect(home_page_t page, bool show);
 void ui_wifi_list(const wifi_scan_t *scan);
 void ui_text(text_purpose_t purpose, const char *title, const char *initial, bool password);
 /* The pairing code under the paw on the home (NULL or "": none). */
-void ui_pairing(const char *code, const char *server);
+void ui_pairing(const char *code, const char *server, bool cancel);
 /* Seconds without touches before the screen goes dark, until the menu sets another time. */
 #define SCREEN_OFF_DEFAULT 90
 /* The frame rate (4 to 40): the eyes, the props and the screen's refresh, all held to it to save the battery. */

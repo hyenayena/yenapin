@@ -41,6 +41,7 @@ static int64_t code_at = 0;
 static char dev[65];
 static uint8_t dkey[32];
 static bool have_key = false;
+static enum { AGAIN_NO, AGAIN_USER, AGAIN_UNKNOWN } again; /* pairs although it has a key: asked to, or yena does not know it */
 static uint8_t *rx_buf, *tx_buf;
 static int rx_op = 0;
 static size_t rx_len = 0;
@@ -53,6 +54,18 @@ static void load_key(void)
 
 bool link_paired(void) { return have_key; }
 
+void link_pair_again(bool on)
+{
+	again = on ? AGAIN_USER : AGAIN_NO;
+	code[0] = 0;
+}
+
+bool link_pairing(bool *by_user)
+{
+	if (by_user) *by_user = have_key && again == AGAIN_USER;
+	return !have_key || again != AGAIN_NO;
+}
+
 void link_forget(void)
 {
 	store_erase("dev");
@@ -60,6 +73,7 @@ void link_forget(void)
 	sodium_memzero(dkey, sizeof(dkey));
 	dev[0] = 0;
 	have_key = false;
+	again = AGAIN_NO;
 }
 
 static void send_text_json(cJSON *j)
@@ -118,6 +132,16 @@ static void send_pair(void)
 	cJSON_AddNumberToObject(j, "v", 1);
 	cJSON_AddStringToObject(j, "id", id_hex);
 	add_b64(j, "e", eph.pk, 32);
+	if (have_key) {
+		/* which pin of yena's this already is, with a proof that it has the key: it keeps its name there */
+		char e[64], msg[80];
+		uint8_t mac[32];
+		proto_b64_enc(eph.pk, 32, e, sizeof(e));
+		snprintf(msg, sizeof(msg), "again:%s", e);
+		proto_hmac(dkey, msg, mac);
+		cJSON_AddStringToObject(j, "was", dev);
+		add_b64(j, "wm", mac, 32);
+	}
 	cJSON_AddStringToObject(j, "fw", fw_version());
 	hs = HS_PAIR_SENT;
 	send_text_json(j);
@@ -172,6 +196,7 @@ static void on_text(const char *s, size_t len)
 				store_set_str("dev", dev);
 				store_set_blob("dkey", dkey, 32);
 				have_key = true;
+				again = AGAIN_NO;
 				code[0] = 0;
 				app_post(EV_LINK_STATE, LINK_PAIRED, NULL);
 				send_hello();
@@ -201,12 +226,14 @@ static void on_text(const char *s, size_t len)
 		const cJSON *c = cJSON_GetObjectItemCaseSensitive(j, "code");
 		const char *cs = cJSON_IsString(c) ? c->valuestring : "";
 		ESP_LOGW(TAG, "server error %s", cs);
-		/* Only an answer to our hello may unpair us: a stray plaintext frame must not erase the key. */
+		/* The key stays even now: yena may only be unable to find it for a while, and this frame is not sealed. The
+		 * pin offers a code, and tries the key again once that has run out or after a sleep. */
 		if (strcmp(cs, "unknown-device") == 0 && hs == HS_HELLO_SENT) {
-			link_forget();
+			again = AGAIN_UNKNOWN;
 			app_post(EV_LINK_STATE, LINK_UNPAIRED, NULL);
 		} else if (strcmp(cs, "expired") == 0) {
 			code[0] = 0;
+			again = AGAIN_NO;
 		} else {
 			const cJSON *x = cJSON_GetObjectItemCaseSensitive(j, "x");
 			app_post(EV_LINK_STATE, LINK_ERROR, app_strdup(cJSON_IsString(x) ? x->valuestring : cs));
@@ -253,7 +280,8 @@ static void on_ws(void *arg, esp_event_base_t base, int32_t id, void *data)
 		ESP_LOGI(TAG, "connected");
 		rx_len = 0;
 		rx_drop = false;
-		if (have_key) send_hello();
+		if (code[0] && esp_timer_get_time() - code_at > CODE_TTL_US) again = AGAIN_NO; /* nobody typed it: back to the key */
+		if (have_key && again == AGAIN_NO) send_hello();
 		else send_pair();
 		app_post(EV_LINK_STEP, 0, NULL);
 		break;

@@ -1,3 +1,4 @@
+#include <stdatomic.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "freertos/queue.h"
@@ -7,6 +8,7 @@
 #include "esp_sleep.h"
 #include "esp_wifi.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_io.h"
 #include "esp_lcd_touch.h"
@@ -37,9 +39,10 @@ static void rounder_cb(lv_event_t *e)
 	a->y2 |= 1;
 }
 
-/* The frame is painted whole in PSRAM and sent in pieces of SEND_BYTES, each copied by the SPI driver into an internal
- * DMA buffer of its own (DMA straight from PSRAM cannot keep up with the panel: "TX underflow"). At most SEND_QUEUE
- * pieces wait at a time, so the internal RAM taken stays small whatever the frame. */
+/* The frame is painted in PSRAM and sent in pieces of SEND_BYTES from two buffers in internal RAM (DMA straight from
+ * PSRAM cannot keep up with the panel: "TX underflow"): one is filled while the other goes out. They are ours from the
+ * start: when the SPI driver made a copy of its own for each piece, there was at times no memory left for it while
+ * Wi-Fi was busy, and that part of the frame never reached the panel (one eye moved, the other stood still). */
 #define SEND_BYTES (BSP_LCD_H_RES * 2 * 16)
 #define SEND_QUEUE 3
 #define PANEL_HZ (80 * 1000 * 1000)
@@ -60,16 +63,62 @@ esp_err_t __wrap_esp_lcd_new_panel_io_spi(esp_lcd_spi_bus_handle_t bus, const es
 /* ---------- sending frames in the background ----------
  * The adapter's flush sends a piece and waits until the panel has all of it, so LVGL's two buffers never overlap: a
  * page turn took 35 ms of painting plus 28 ms of sending, one after the other. Here the flush only hands the piece
- * to a task on the system's core (app.h), which swaps its bytes for the panel and sends it, and returns at once:
- * LVGL paints the other buffer meanwhile. The end of the transfer (the panel IO's callback, an interrupt) tells LVGL
- * its buffer is free. */
+ * to a task on the system's core (app.h), which copies it for the panel and sends it, and returns at once: LVGL paints
+ * the other buffer meanwhile. The end of the last transfer (the panel IO's callback, an interrupt) tells LVGL its
+ * buffer is free. */
 typedef struct {
-	lv_area_t area;
-	uint8_t *px;
+	lv_area_t area[2];
+	uint8_t *px[2];
+	int n;
 } send_job_t;
 static QueueHandle_t send_q;
 static SemaphoreHandle_t send_done;
+/* Whoever talks to the panel holds it: the brightness is set by LVGL's task while a frame is on its way. */
+static SemaphoreHandle_t panel_mx;
 static lv_display_t *send_disp;
+static uint16_t *send_buf[2];
+static atomic_int send_left; /* transfers of the job still to end */
+
+static bool IRAM_ATTR sent_one(void)
+{
+	if (atomic_fetch_sub(&send_left, 1) != 1) return false;
+	lv_display_flush_ready(send_disp);
+	return true;
+}
+
+static int send_rows(const lv_area_t *a) { return (SEND_BYTES / 2 / lv_area_get_width(a)) & ~1; }
+
+/* Two pixels at a time, the bytes of each swapped: the panel takes RGB565 big-endian. (An area's width is even.) */
+static void IRAM_ATTR copy_swapped(uint16_t *to, const uint16_t *from, size_t px)
+{
+	uint32_t *t = (uint32_t *)to;
+	const uint32_t *f = (const uint32_t *)from;
+	for (size_t i = 0; i < px / 2; i++) {
+		uint32_t v = f[i];
+		t[i] = (v & 0x00FF00FF) << 8 | (v >> 8 & 0x00FF00FF);
+	}
+}
+
+static void send_area(const lv_area_t *a, const uint16_t *px)
+{
+	static int k;
+	int w = lv_area_get_width(a), rows = send_rows(a);
+	for (int y = a->y1; y <= a->y2; y += rows) {
+		int h = LV_MIN(rows, a->y2 - y + 1);
+		/* free: the call below returned only after the transfer before its own had ended */
+		uint16_t *b = send_buf[k ^= 1];
+		copy_swapped(b, px + (size_t)(y - a->y1) * w, (size_t)w * h);
+		esp_err_t err = ESP_FAIL;
+		for (int i = 0; i < 3 && err != ESP_OK; i++) {
+			if (i) vTaskDelay(1);
+			err = esp_lcd_panel_draw_bitmap(panel, a->x1, y, a->x2 + 1, y + h, b);
+		}
+		if (err != ESP_OK) {
+			ESP_LOGE(TAG, "draw bitmap failed");
+			if (sent_one()) xSemaphoreGive(send_done);
+		}
+	}
+}
 
 static void send_task(void *arg)
 {
@@ -77,13 +126,12 @@ static void send_task(void *arg)
 	send_job_t j;
 	for (;;) {
 		if (xQueueReceive(send_q, &j, portMAX_DELAY) != pdTRUE) continue;
-		/* the panel takes RGB565 big-endian */
-		lv_draw_sw_rgb565_swap(j.px, lv_area_get_size(&j.area));
-		if (esp_lcd_panel_draw_bitmap(panel, j.area.x1, j.area.y1, j.area.x2 + 1, j.area.y2 + 1, j.px) != ESP_OK) {
-			ESP_LOGE(TAG, "draw bitmap failed");
-			lv_display_flush_ready(send_disp);
-			xSemaphoreGive(send_done);
-		}
+		int pieces = 0;
+		for (int i = 0; i < j.n; i++) pieces += (lv_area_get_height(&j.area[i]) + send_rows(&j.area[i]) - 1) / send_rows(&j.area[i]);
+		xSemaphoreTake(panel_mx, portMAX_DELAY);
+		atomic_store(&send_left, pieces);
+		for (int i = 0; i < j.n; i++) send_area(&j.area[i], (const uint16_t *)j.px[i]);
+		xSemaphoreGive(panel_mx);
 	}
 }
 
@@ -93,17 +141,8 @@ static bool IRAM_ATTR send_finished(esp_lcd_panel_io_handle_t io, esp_lcd_panel_
 	(void)ed;
 	(void)ctx;
 	BaseType_t woken = pdFALSE;
-	lv_display_flush_ready(send_disp);
-	xSemaphoreGiveFromISR(send_done, &woken);
+	if (sent_one()) xSemaphoreGiveFromISR(send_done, &woken);
 	return woken == pdTRUE;
-}
-
-static void send_flush(lv_display_t *d, const lv_area_t *area, uint8_t *px)
-{
-	/* the last transfer is over (LVGL waited for it): a wakeup left from it must not end the wait for this one */
-	xSemaphoreTake(send_done, 0);
-	send_job_t j = {*area, px};
-	xQueueSend(send_q, &j, portMAX_DELAY);
 }
 
 static void send_wait(lv_display_t *d)
@@ -112,11 +151,50 @@ static void send_wait(lv_display_t *d)
 	xSemaphoreTake(send_done, portMAX_DELAY);
 }
 
+/* A small area with another one to follow (the first eye) waits for it: both reach the panel together, however long the
+ * second one takes to paint. Larger ones go at once, so that LVGL paints while they are on their way. */
+#define SEND_HOLD_PX (BSP_LCD_H_RES * BSP_LCD_V_RES / 3)
+static void send_flush(lv_display_t *d, const lv_area_t *area, uint8_t *px)
+{
+	static send_job_t j;
+	j.area[j.n] = *area;
+	j.px[j.n++] = px;
+	bool last = lv_display_flush_is_last(d);
+	if (j.n == 1 && !last && lv_area_get_size(area) <= SEND_HOLD_PX) {
+		lv_display_flush_ready(d); /* on to the other buffer */
+		return;
+	}
+	/* the last transfer is over (LVGL waited for it): a wakeup left from it must not end the wait for this one */
+	xSemaphoreTake(send_done, 0);
+	bool both = j.n == 2;
+	xQueueSend(send_q, &j, portMAX_DELAY);
+	j.n = 0;
+	if (both && !last) {
+		/* LVGL paints on in the first buffer, which it believes free: not before it is */
+		send_wait(d);
+		lv_display_flush_ready(d);
+	}
+}
+
+/* The panel's brightness, kept apart from the frames (linked with --wrap, CMakeLists.txt). */
+esp_err_t __real_bsp_display_brightness_set(int pct);
+esp_err_t __wrap_bsp_display_brightness_set(int pct)
+{
+	if (!panel_mx) return __real_bsp_display_brightness_set(pct);
+	xSemaphoreTake(panel_mx, portMAX_DELAY);
+	esp_err_t err = __real_bsp_display_brightness_set(pct);
+	xSemaphoreGive(panel_mx);
+	return err;
+}
+
 static bool send_start(lv_display_t *disp)
 {
 	send_q = xQueueCreate(2, sizeof(send_job_t));
 	send_done = xSemaphoreCreateBinary();
-	if (!send_q || !send_done) return false;
+	for (int i = 0; i < 2; i++) send_buf[i] = heap_caps_aligned_alloc(64, SEND_BYTES, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
+	if (!send_q || !send_done || !send_buf[0] || !send_buf[1]) return false;
+	panel_mx = xSemaphoreCreateMutex();
+	if (!panel_mx) return false;
 	send_disp = disp;
 	if (xTaskCreatePinnedToCore(send_task, "lcd_send", 3072, NULL, 7, NULL, CORE_SYS) != pdPASS) return false;
 	const esp_lcd_panel_io_callbacks_t cbs = {.on_color_trans_done = send_finished};

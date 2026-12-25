@@ -11,7 +11,7 @@ typedef enum {
 	LINK_PAIRED,
 	LINK_ONLINE,      /* data: the pin's name in yena */
 	LINK_OFFLINE,
-	LINK_UNPAIRED,    /* yena forgot this pin: the key was erased */
+	LINK_UNPAIRED,    /* yena does not know this pin: it offers a code (the key stays until a new one is agreed) */
 	LINK_ERROR,       /* data: text */
 } link_state_t;
 
@@ -27,4 +27,9 @@ bool link_send(const cJSON *msg);
 /* Encrypts and sends a piece of a recording (at most 3200 bytes); false when offline. */
 bool link_send_audio(const uint8_t *pcm, size_t len);
 bool link_paired(void);
+/* Pairs a paired pin again: the next link_start shows a new code. The old key stays, and is used again when the pairing
+ * is given up (on = false), its code runs out or the pin restarts. */
+void link_pair_again(bool on);
+/* The link offers a code instead of using a key; by_user: because of link_pair_again. */
+bool link_pairing(bool *by_user);
 void link_forget(void);

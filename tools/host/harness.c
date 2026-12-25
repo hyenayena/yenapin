@@ -264,13 +264,20 @@ int main(void)
 	ui_wifi_list(NULL); run(300); shot("conn_list"); printf("networks: home %d\n", ui_home_active());
 	ui_wifi_state(WIFI_UI_JOINING, "Home network"); ui_connect(HOME_WIFI, false); run(700); shot("conn_wifi");
 	ui_wifi_state(WIFI_UI_UP, "Home network"); ui_yena_state(1, true, "Looking for Yena"); ui_connect(HOME_YENA, false); run(700); shot("conn_yena");
-	ui_yena_state(2, true, "Pairing with Yena"); ui_pairing("ABCDEFGH2345", "https://yena.example.com/a/very/long/address"); ui_connect(HOME_YENA, true); run(700); shot("conn_pairing");
-	for (int i = 0; i < 40; i++) { ui_pairing("ABCDEFGH2345", "https://yena.example.com/a/very/long/address"); ui_connect(HOME_YENA, false); run(10000); }
+	ui_yena_state(2, true, "Pairing with Yena"); ui_pairing("ABCDEFGH2345", "https://yena.example.com/a/very/long/address", false); ui_connect(HOME_YENA, true); run(700); shot("conn_pairing");
+	for (int i = 0; i < 40; i++) { ui_pairing("ABCDEFGH2345", "https://yena.example.com/a/very/long/address", false); ui_connect(HOME_YENA, false); run(10000); }
 	shot("conn_pairing_400s"); printf("pairing after 400 s: dark %d\n", ui_dark());
 	for (int k = 0; k < 6; k++) { run(43000); printf("idle %u ms, dark %d\n", (unsigned)lv_display_get_inactive_time(NULL), ui_dark()); }
 	printf("pairing after 660 s: dark %d\n", ui_dark());
 	tx = 233; ty = 440; run(60); tx = -1; run(1500); ui_connect(HOME_YENA, true); run(500);
 	ui_button(); run(700); shot("conn_key_eyes"); ui_button(); run(700); shot("conn_key_back");
+	ui_pairing("ABCDEFGH2345", "https://yena.example.com", true); run(300); shot("conn_pair_again");
+	{
+		int b0 = nev;
+		tx = 233; ty = 120; run(40); tx = -1; run(300);
+		printf("paw tap, pairing again: %s\n", nev > b0 && evs[nev - 1].t == EV_UI_MENU && evs[nev - 1].i == MENU_PAIR_CANCEL ? "cancels" : "NOTHING");
+	}
+	ui_pairing("ABCDEFGH2345", "https://yena.example.com", false); run(200);
 	{
 		int b0 = nev;
 		tx = 233; ty = 120; run(40); tx = -1; run(300);
@@ -278,7 +285,7 @@ int main(void)
 	}
 	ui_text(TEXT_SERVER, "Yena server address", "https://", false); run(900); printf("server: home %d\n", ui_home_active());
 	ui_connect(HOME_YENA, false); run(500);
-	ui_pairing(NULL, NULL); ui_yena_state(4, false, "Connected to Yena"); ui_chat_show(); run(400); shot("conn_online");
+	ui_pairing(NULL, NULL, false); ui_yena_state(4, false, "Connected to Yena"); ui_chat_show(); run(400); shot("conn_online");
 	printf("online: home %d, ", ui_home_active()); run(1500); printf("then %d\n", ui_home_active());
 	/* a page the user turned to stays */
 	ui_connect(HOME_WIFI, false); run(400);

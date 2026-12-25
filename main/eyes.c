@@ -695,6 +695,13 @@ static void paint_both(const eye_geo_t *g)
 		p.g = g[i];
 		p.opaque = opaque;
 		p.same_box = e->shown && e->opaque == opaque && memcmp(&e->rect, &p.r, sizeof(p.r)) == 0;
+		if (p.same_box && opaque && p.r.x2 - p.r.x1 < EYE_INPLACE_W) {
+			/* nothing reads the image meanwhile: LVGL draws in this same task */
+			eye_render_over(&p.g, (uint16_t *)e->buf[e->front], p.r, &p.diff);
+			e->geo = p.g;
+			invalidate(p.diff);
+			continue;
+		}
 		eye_render(&p.g, e->buf[!e->front], p.r, p.opaque);
 		if (p.same_box) p.diff = changed(e->buf[!e->front], e->buf[e->front], p.r, p.opaque);
 		show(e, P_RENDER, &p.g, p.r, p.opaque, p.same_box ? &p.diff : NULL);

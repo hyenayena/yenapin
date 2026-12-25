@@ -6,7 +6,7 @@ idf_component_register(
 
 # Tasks made without a core go to the system's core (cores.c).
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=xTaskCreatePinnedToCore" "-u __wrap_xTaskCreatePinnedToCore"
-	"-Wl,--wrap=esp_lcd_new_panel_io_spi")
+	"-Wl,--wrap=esp_lcd_new_panel_io_spi" "-Wl,--wrap=bsp_display_brightness_set")
 
 idf_component_get_property(LVGL_LIB lvgl__lvgl COMPONENT_LIB)
 target_compile_options(${LVGL_LIB} PRIVATE -DLV_LVGL_H_INCLUDE_SIMPLE -Wno-error=attributes -Wno-error=cpp)

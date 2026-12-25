@@ -287,7 +287,7 @@ static HOT void eval(const prep_t *s, float X, float Y, uint32_t mask, float *c,
 		if (s->ll_irx > 0) b = mx(b, -sd_ellipse(ut, v - s->ll_vc, s->ll_irx, s->ll_iry, s->ll_rmin));
 		dist[F_BODY] = b;
 	}
-	for (int i = 0; i < 3; i++)
+	for (int i = 0; i < 3 && (mask & (1u << F_VEIN0 | 1u << F_VEIN1 | 1u << F_VEIN2)); i++)
 		if (mask & 1u << (F_VEIN0 + i))
 			dist[F_VEIN0 + i] = sd_seg(u, v, s->vein[i][0], s->vein[i][1], s->vein[i][2], s->vein[i][3], s->vein_ibb[i]) - s->vein_w;
 	if (mask & 1u << F_WET) dist[F_WET] = s->w_lv - v; /* water below a level line: an edge like the others */
@@ -306,8 +306,8 @@ static HOT void eval(const prep_t *s, float X, float Y, uint32_t mask, float *c,
 		float cw = g->mark_len, ch = cw * 0.45f;
 		dist[F_WINK] = mn(sd_seg(u, v, -cw, ch * 0.5f, 0, -ch * 0.5f, s->mk_ibb_w), sd_seg(u, v, 0, -ch * 0.5f, cw, ch * 0.5f, s->mk_ibb_w)) - s->mk_r;
 	}
-	for (int f = 0; f < F_N; f++) {
-		if (!(mask & 1u << f)) continue;
+	for (uint32_t m = mask; m; m &= m - 1) {
+		int f = __builtin_ctz(m);
 		c[f] = cov(dist[f]);
 		if (d) d[f] = dist[f];
 	}
@@ -424,6 +424,37 @@ static HOT void fill(const job_t *j, int x0, int y0, int tw, int th, px_t c)
 	}
 }
 
+/* A few pixels crossed by the edge of one part (nearly every edge there is). The colour changes evenly with that
+ * part's coverage, so it is worked out twice, without the part and with it, and each pixel lies between the two:
+ * whole numbers only. d and c as in tile(). */
+static HOT void edge(const job_t *j, int x0, int y0, int tw, int th, uint32_t part, const float *d, float *c)
+{
+	int f = __builtin_ctz(part);
+	float cx = j->rect.x1 + x0 + tw * 0.5f, cy = j->rect.y1 + y0 + th * 0.5f;
+	float t[F_N], dR[F_N], dD[F_N];
+	eval(j->s, cx + 1, cy, part, t, dR);
+	eval(j->s, cx, cy + 1, part, t, dD);
+	c[f] = 0;
+	px_t p0 = compose(j->s, j->has, c);
+	c[f] = 1;
+	px_t p1 = compose(j->s, j->has, c);
+	const int r0 = (int)(p0.r * 256) + 128, g0 = (int)(p0.g * 256) + 128, b0 = (int)(p0.b * 256) + 128;
+	const int r1 = (int)(p1.r - p0.r), g1 = (int)(p1.g - p0.g), b1 = (int)(p1.b - p0.b);
+	/* coverage in 1/256 with 8 more bits for the steps */
+	const int gx = (int)((dR[f] - d[f]) * -65536), gy = (int)((dD[f] - d[f]) * -65536);
+	int row = (int)((0.5f - d[f]) * 65536) + (int)(gx * (0.5f - tw * 0.5f)) + (int)(gy * (0.5f - th * 0.5f));
+	for (int y = 0; y < th; y++, row += gy) {
+		uint16_t *o = (uint16_t *)j->buf + (y0 + y) * j->w + x0;
+		int v = row;
+		for (int x = 0; x < tw; x++, v += gx) {
+			int k = v >> 8;
+			k = k < 0 ? 0 : k > 256 ? 256 : k;
+			int r = r0 + r1 * k, g = g0 + g1 * k, b = b0 + b1 * k;
+			o[x] = (uint16_t)((r >> 11) << 11 | (g >> 10) << 5 | (b >> 11));
+		}
+	}
+}
+
 /* A square of the image. live: the parts that may cross it (the others' coverage is in c already). Parts whose edge is
  * farther from the centre than the square reaches are settled for the whole square; when none is left the square is
  * one colour, else it is split in four, down to pixels. */
@@ -434,8 +465,8 @@ static HOT void tile(const job_t *j, int x0, int y0, int tw, int th, int size, u
 	eval(j->s, j->rect.x1 + x0 + tw * 0.5f, j->rect.y1 + y0 + th * 0.5f, live, c, d);
 	float reach = size * 0.7072f + 1.5f + j->margin;
 	uint32_t still = 0;
-	for (int f = 0; f < F_N; f++) {
-		if (!(live & 1u << f)) continue;
+	for (uint32_t m = live; m; m &= m - 1) {
+		int f = __builtin_ctz(m);
 		if (d[f] > reach || d[f] < -reach) {
 			c[f] = d[f] < 0 ? 1 : 0;
 		} else {
@@ -452,6 +483,10 @@ static HOT void tile(const job_t *j, int x0, int y0, int tw, int th, int size, u
 		int h = size / 2;
 		for (int y = 0; y < th; y += h)
 			for (int x = 0; x < tw; x += h) tile(j, x0 + x, y0 + y, tw - x < h ? tw - x : h, th - y < h ? th - y : h, h, still, c);
+		return;
+	}
+	if (j->opaque && !(still & (still - 1))) {
+		edge(j, x0, y0, tw, th, still, d, c);
 		return;
 	}
 	/* A few pixels across, an edge is straight: the distances at the centre and one pixel right and down give each
@@ -495,3 +530,34 @@ HOT void eye_render(const eye_geo_t *g, void *buf, eye_rect_t rect, bool opaque)
 		for (int tx = 0; tx < w; tx += TILE) tile(&j, tx, ty, w - tx < TILE ? w - tx : TILE, h - ty < TILE ? h - ty : TILE, TILE, j.has, c);
 }
 
+/* A row of tiles in internal RAM. */
+static uint16_t strip[TILE * EYE_INPLACE_W];
+
+HOT void eye_render_over(const eye_geo_t *g, uint16_t *img, eye_rect_t rect, eye_rect_t *diff)
+{
+	int w = rect.x2 - rect.x1 + 1, h = rect.y2 - rect.y1 + 1;
+	int dx1 = w, dy1 = h, dx2 = -1, dy2 = -1;
+	prep_t s;
+	prepare(g, &s);
+	job_t j = {&s, strip, rect, w, true, present(&s), g->taper != 0 ? 3 : 0};
+	float c[F_N] = {0};
+	for (int ty = 0; ty < h; ty += TILE) {
+		int th = h - ty < TILE ? h - ty : TILE;
+		j.rect.y1 = rect.y1 + ty;
+		for (int tx = 0; tx < w; tx += TILE) tile(&j, tx, 0, w - tx < TILE ? w - tx : TILE, th, TILE, j.has, c);
+		for (int y = 0; y < th; y++) {
+			const uint16_t *n = strip + y * w;
+			uint16_t *o = img + (ty + y) * w;
+			int a = 0, b = w - 1;
+			while (a < w && n[a] == o[a]) a++;
+			if (a == w) continue;
+			while (n[b] == o[b]) b--;
+			memcpy(o + a, n + a, (size_t)(b - a + 1) * 2);
+			if (a < dx1) dx1 = a;
+			if (b > dx2) dx2 = b;
+			if (dy1 == h) dy1 = ty + y;
+			dy2 = ty + y;
+		}
+	}
+	*diff = (eye_rect_t){rect.x1 + dx1, rect.y1 + dy1, rect.x1 + dx2, rect.y1 + dy2};
+}
