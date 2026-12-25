@@ -10,6 +10,7 @@
 #include "bsp/esp32_s3_touch_amoled_1_75c.h"
 #include "app.h"
 #include "battery.h"
+#include "cable.h"
 
 /* AXP2101 registers, checked against XPowersLib. The fuel gauge is on by default; its register also holds the
  * charger and watchdog bits, so it is left alone. */
@@ -66,18 +67,32 @@ static int read_mv(void)
 	return ((h & 0x3F) << 8) | l;
 }
 
-static battery_t read_state(void)
+static bool read_cable(bool *power, bool *charging, bool *battery)
+{
+	uint8_t s1, s2;
+	if (!rd(REG_STATUS1, &s1) || !rd(REG_STATUS2, &s2)) return false;
+	*power = (s1 & 0x20) != 0;
+	*battery = (s1 & 0x08) != 0;
+	*charging = ((s2 >> 5) & 0x03) == 0x01;
+	return true;
+}
+
+/* False: no answer (that says nothing of the cable or the battery: what was known stays). */
+static bool read_state(battery_t *out)
 {
 	battery_t b = {0};
-	uint8_t s1, s2, pct;
-	if (!rd(REG_STATUS1, &s1) || !rd(REG_STATUS2, &s2)) return b;
-	b.power = (s1 & 0x20) != 0;
-	if (!(s1 & 0x08) || !rd(REG_PERCENT, &pct)) return b;
-	b.known = true;
-	b.percent = pct > 100 ? 100 : pct;
-	b.charging = ((s2 >> 5) & 0x03) == 0x01;
-	b.mv = read_mv();
-	return b;
+	uint8_t pct;
+	bool battery, charging;
+	if (!read_cable(&b.power, &charging, &battery)) return false;
+	if (battery) {
+		if (!rd(REG_PERCENT, &pct)) return false;
+		b.known = true;
+		b.percent = pct > 100 ? 100 : pct;
+		b.charging = charging;
+		b.mv = read_mv();
+	}
+	*out = b;
+	return true;
 }
 
 
@@ -152,8 +167,8 @@ static void stretch(const battery_t *b, bool asleep_next)
 void battery_sleeping(void)
 {
 	if (!dev) return;
-	battery_t b = read_state();
-	stretch(&b, true);
+	battery_t b;
+	if (read_state(&b)) stretch(&b, true);
 }
 
 battery_est_t battery_estimate(int percent)
@@ -168,14 +183,14 @@ battery_est_t battery_estimate(int percent)
 int battery_pack(const battery_t *b)
 {
 	/* the voltage by 10 mV, so a reading that only wobbles is not a change */
-	return (b->percent & 0x7F) | (b->known ? 0x100 : 0) | (b->power ? 0x200 : 0) | (b->charging ? 0x400 : 0) |
+	return (b->percent & 0x7F) | (b->plugged ? 1 << 21 : 0) | (b->known ? 0x100 : 0) | (b->power ? 0x200 : 0) | (b->charging ? 0x400 : 0) |
 		((b->mv / 10 > 1023 ? 1023 : b->mv < 0 ? 0 : b->mv / 10) << 11);
 }
 
 battery_t battery_unpack(int i)
 {
 	return (battery_t){.known = i & 0x100, .percent = i & 0x7F, .power = i & 0x200, .charging = i & 0x400,
-		.mv = ((i >> 11) & 0x3FF) * 10};
+		.mv = ((i >> 11) & 0x3FF) * 10, .plugged = i & (1 << 21)};
 }
 
 static void clear_bits(uint8_t reg, uint8_t bits)
@@ -189,8 +204,7 @@ static void clear_bits(uint8_t reg, uint8_t bits)
 bool battery_read(battery_t *b)
 {
 	if (!dev) return false;
-	*b = read_state();
-	return true;
+	return read_state(b);
 }
 
 bool battery_empty(const battery_t *b)
@@ -206,6 +220,7 @@ void battery_power_off(void)
 }
 
 static TaskHandle_t task;
+static cable_t cable; /* told last; from before the sleep at first */
 
 static void IRAM_ATTR key_isr(void *arg)
 {
@@ -214,18 +229,29 @@ static void IRAM_ATTR key_isr(void *arg)
 	portYIELD_FROM_ISR(woken);
 }
 
-/* Sleeps until the top key changes or the next battery reading is due (every 15 s): nothing polls in between. */
+/* Sleeps until the top key changes or the PMIC is due: for the cable every CABLE_MS, for everything every 15 s or when
+ * the cable has news. */
 static void poll_task(void *arg)
 {
 	(void)arg;
 	int last = -1;
+	bool plugged = false; /* the cable came, not told yet */
 	/* The press that woke the pin from deep sleep may still be held: only a new press counts. */
 	bool key_was = gpio_get_level(KEY_GPIO) == 1;
 	TickType_t next = xTaskGetTickCount();
 	for (;;) {
-		if (dev && (int32_t)(xTaskGetTickCount() - next) >= 0) {
+		bool power, charging, battery, came;
+		if (dev && read_cable(&power, &charging, &battery) &&
+				cable_step(&cable, power, charging, pdTICKS_TO_MS(xTaskGetTickCount()), &came)) {
+			plugged = came;
+			next = xTaskGetTickCount(); /* due until it is read and told */
+		}
+		battery_t b;
+		if (dev && (int32_t)(xTaskGetTickCount() - next) >= 0 && read_state(&b)) {
 			next = xTaskGetTickCount() + pdMS_TO_TICKS(POLL_MS);
-			battery_t b = read_state();
+			/* one voice for both: what cable_step holds */
+			b.power = cable.power;
+			b.charging = b.known && cable.charging;
 			int packed = battery_pack(&b);
 			if (packed != last) {
 				last = packed;
@@ -233,15 +259,12 @@ static void poll_task(void *arg)
 					b.charging ? ", charging" : "");
 				/* every change ends a stretch awake (a gained percent or USB power drops it from the sums) */
 				stretch(&b, false);
-				app_post(EV_BATTERY, packed, NULL);
+				b.plugged = plugged;
+				app_post(EV_BATTERY, battery_pack(&b), NULL);
+				plugged = false;
 			}
 		}
-		TickType_t wait = portMAX_DELAY;
-		if (dev) {
-			int32_t left = (int32_t)(next - xTaskGetTickCount());
-			wait = left > 0 ? (TickType_t)left : 0;
-		}
-		if (ulTaskNotifyTake(pdTRUE, wait)) vTaskDelay(pdMS_TO_TICKS(DEBOUNCE_MS));
+		if (ulTaskNotifyTake(pdTRUE, dev ? pdMS_TO_TICKS(CABLE_MS) : portMAX_DELAY)) vTaskDelay(pdMS_TO_TICKS(DEBOUNCE_MS));
 		bool key = gpio_get_level(KEY_GPIO) == 1;
 		if (key && !key_was) {
 			ESP_LOGI(TAG, "top key");
@@ -292,8 +315,9 @@ void battery_start(void)
 	rate[1] = store_get_i32(RATE_KEY_SLEEP, RATE_GUESS_SLEEP);
 	/* awake again: the sleep's stretch ends here */
 	if (dev) {
-		battery_t b = read_state();
-		stretch(&b, false);
+		cable.power = drain.power;
+		battery_t b;
+		if (read_state(&b)) stretch(&b, false);
 	}
 	gpio_config_t io = {
 		.pin_bit_mask = 1ULL << KEY_GPIO,

@@ -6,6 +6,8 @@
 #include "app.h"
 #include "ui.h"
 #include "eyes.h"
+#include "sip.h"
+#include "cable.h"
 #include "cJSON.h"
 #include <dirent.h>
 
@@ -102,6 +104,81 @@ static void swipe(int y)
 	tx = 10; ty = y; run(40);
 	for (int x = 10; x <= 300; x += 15) { tx = x; run(20); }
 	tx = -1; run(600);
+}
+
+/* The PMIC of the matcha's test and the task that asks it (battery.c), on the eyes' screen. */
+static struct { bool power, charging; int pct; } pmic;
+static cable_t told;
+static void live(int ms, bool ask)
+{
+	for (int t = 0; t < ms; t += 50) {
+		bool plugged;
+		if (ask && now_us / 1000 % CABLE_MS < 50 && cable_step(&told, pmic.power, pmic.charging, (uint32_t)(now_us / 1000), &plugged))
+			ui_battery((battery_t){.known = true, .percent = pmic.pct, .power = told.power, .charging = told.charging, .plugged = plugged});
+		run(50);
+	}
+}
+static int bad;
+static void drinks(const char *when, bool want)
+{
+	if (sip_drinking() == want) return;
+	printf("matcha: %s: %s\n", when, want ? "it does not drink" : "it drinks");
+	bad++;
+}
+static void matcha(void)
+{
+	ui_home(true); run(1500);
+	pmic.pct = 60;
+	for (int i = 0; i < 12; i++) { /* at any moment of the asking; the charging comes later than the cable */
+		live(70 * i, true);
+		pmic.power = true; live(1000, true); drinks("plugged in", true);
+		live(500 * (i % 5), true); pmic.charging = true; live(12000, true); drinks("charging", true);
+		if (i == 3) shot("matcha");
+		pmic.power = pmic.charging = false; live(1000, true); drinks("unplugged", false);
+		live(2000, true); drinks("long unplugged", false);
+	}
+	pmic.pct = 100; /* full: a few sips, then no more; again with the next cable */
+	for (int i = 0; i < 2; i++) {
+		pmic.power = true; live(1000, true); drinks("full, plugged in", true);
+		live(5000, true); drinks("full, a few sips", true);
+		live(5000, true); drinks("full, enough", false);
+		pmic.power = false; live(1000, true); drinks("full, unplugged", false);
+	}
+	pmic.power = true; live(600, true); pmic.power = false; live(1000, true); drinks("in and out", false);
+	pmic.power = true; live(1000, true); drinks("in again", true);
+	pmic.power = false; live(3000, true);
+	pmic.pct = 97; pmic.power = pmic.charging = true; live(3000, true); /* a status that flickers */
+	for (int i = 0; i < 40; i++) { pmic.charging = i & 1; live(300, true); drinks("flickering", true); }
+	pmic.power = pmic.charging = false; live(3000, true);
+	/* the chat is open: once the eyes are back */
+	ui_home(false); pmic.pct = 100; pmic.power = true; live(3000, true); drinks("in the chat", false);
+	ui_home(true); live(1500, true); drinks("back from the chat", true);
+	pmic.power = false; live(3000, true);
+	/* another mood, over it and before it */
+	pmic.pct = 50; pmic.power = pmic.charging = true; live(2000, true);
+	eyes_mood("angry"); live(1000, true); drinks("in a mood", false);
+	pmic.power = pmic.charging = false; live(1000, true); eyes_mood(NULL); live(1000, true); drinks("unplugged in a mood", false);
+	eyes_mood("angry"); pmic.power = pmic.charging = true; live(1000, true); eyes_mood(NULL); live(1000, true); drinks("plugged in in a mood", true);
+	pmic.power = pmic.charging = false; live(3000, true);
+	/* on its way to sleep and in the dark: the cable wakes it */
+	for (int i = 0; i < 2; i++) {
+		chance = i; ui_wake(); live(85000, true);
+		for (int k = 0; k < 200 && !ui_dark(); k++) live(100, true);
+		if (!ui_dark()) { printf("matcha: not dark\n"); bad++; }
+		pmic.power = true; live(6000, true); drinks("plugged in in the dark", true);
+		if (ui_dark()) { printf("matcha: still dark\n"); bad++; }
+		pmic.power = false; live(3000, true);
+	}
+	chance = -1;
+	/* it slept, the cable came meanwhile: the first message after waking says so */
+	told = (cable_t){0}; pmic.power = true; live(1500, true); drinks("plugged in asleep", true);
+	pmic.power = false; live(3000, true);
+	/* the cable was there all along, the battery full: nothing to tell */
+	told = (cable_t){.power = true}; pmic.power = true;
+	ui_battery((battery_t){.known = true, .percent = 100, .power = true}); live(3000, true); drinks("full all along", false);
+	pmic.power = false; live(3000, true);
+	ui_battery((battery_t){.known = true, .percent = 72});
+	step("matcha");
 }
 
 int main(void)
@@ -241,6 +318,8 @@ int main(void)
 	step("emotions on the home");
 	ui_ask_tool("h1", "Bash", "ls", "d"); run(600); shot("home_ask"); ui_ask_close("h1"); run(600);
 	ui_button(); run(800); step("button: ui"); ui_button(); run(800); step("button: home");
+	matcha();
+	if (bad) return 1;
 	ui_home(false); run(300);
 	/* The key: the chat fades into the dark, the eyes come out of it; pressed again at once it stays. */
 	ui_chat_show(); run(600);

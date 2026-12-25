@@ -38,6 +38,9 @@ extern const uint8_t font_semibold_end[] asm("_binary_Inter_SemiBold_ttf_end");
 
 static lv_font_t *f_small, *f_body, *f_title, *f_big, *f_key;
 static battery_t bat;
+/* The cable came: a few sips for it, still to be had (since plugged_at) or under way (since sips_at). */
+static enum { SIPS_NO, SIPS_DUE, SIPS_ON } sips;
+static uint32_t plugged_at, sips_at;
 static int bright = 80;
 static bool dimmed = false; /* the screen is dark */
 static bool leaving = false; /* the character is on its way out; the screen goes dark when it is gone */
@@ -1502,6 +1505,11 @@ void ui_battery(battery_t b)
 {
 	lock();
 	bat = b;
+	if (b.plugged) {
+		sips = SIPS_DUE;
+		plugged_at = lv_tick_get();
+		lv_display_trigger_activity(NULL); /* and out of the dark, to be seen */
+	} else if (!b.power) sips = SIPS_NO;
 	if (bat_box) {
 		if (!b.known) {
 			lv_obj_add_flag(bat_box, LV_OBJ_FLAG_HIDDEN);
@@ -1719,13 +1727,22 @@ static eyes_layout_t want_layout(void)
 }
 
 /* Something on screen waits for the user: an ask, a confirmation, the keyboard or an update. */
+#define SIPS_MS 7000       /* two drinks */
+#define SIPS_WAIT_MS 20000 /* later nobody would know what they are for */
 /* What the character does with the straw now (sip.h). */
 static sip_t sip_want(void)
 {
 	if (!home || pan != 0 || dimmed || leaving || turning || !lit || !eyes_here() || eyes_mooded() || waiting()) return SIP_NO;
 	if (!bat.known || !bat.power) return SIP_UNPLUGGED;
 	sip_cup(100 - bat.percent);
-	return bat.charging ? SIP_DRINK : SIP_FULL;
+	/* The cable is always drunk to, on a full battery and before the charging has begun too: a few sips from when the
+	 * eyes are first there to do it. */
+	if (sips == SIPS_DUE) {
+		sips = lv_tick_elaps(plugged_at) < SIPS_WAIT_MS ? SIPS_ON : SIPS_NO;
+		sips_at = lv_tick_get();
+	}
+	if (sips == SIPS_ON && lv_tick_elaps(sips_at) > SIPS_MS) sips = SIPS_NO;
+	return bat.charging || sips == SIPS_ON ? SIP_DRINK : SIP_FULL;
 }
 
 static bool waiting(void)

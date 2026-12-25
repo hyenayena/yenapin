@@ -7,6 +7,7 @@ typedef struct {
 	bool power;    /* USB power present: charging, or full and topping up */
 	bool charging; /* current flows into the battery */
 	int mv;        /* its voltage (0 unread): shown in debug mode, to check the gauge */
+	bool plugged;  /* the cable came just now (or while the pin slept): told once */
 } battery_t;
 
 /* How long the battery lasts from its percent now, down to the cutoff: at first from its 500 mAh and what the board draws, then at the
@@ -21,10 +22,10 @@ void battery_sleeping(void);
 
 /* Finds the AXP2101 on the board's I2C bus (before the display: battery_read works from here on). */
 void battery_init(void);
-/* After the display (the touch installs the GPIO interrupt service): reads the AXP2101 every 15 s, every change to the
- * app as EV_BATTERY; watches the top key (PWR, seen on GPIO3) through its interrupt, a press to the app as EV_BUTTON. */
+/* After the display (the touch installs the GPIO interrupt service): asks the AXP2101 for the cable several times a second
+ * (cable.h) and for the rest every 15 s, every change to the app as EV_BATTERY; watches the top key (PWR, seen on GPIO3) through its interrupt, a press to the app as EV_BUTTON. */
 void battery_start(void);
-/* Reads the PMIC now; false without it. */
+/* Reads the PMIC now; false without it (or without an answer). */
 bool battery_read(battery_t *b);
 /* At the cutoff (5 % or 3.3 V) and not on USB power: the pin does not run any further on the battery. */
 bool battery_empty(const battery_t *b);

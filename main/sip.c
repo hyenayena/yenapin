@@ -1,6 +1,7 @@
 #include <math.h>
 #include "esp_timer.h"
 #include "sip.h"
+#include "esp_log.h"
 #include "eyes.h"
 
 /* A cup peeks out at the bottom edge, where the USB port is, a straw goes from it to the mouth. All of it is drawn in
@@ -204,6 +205,9 @@ static void tick(lv_timer_t *tm)
 	if (w != state && !(w == SIP_FULL && state != SIP_DRINK) && !(w == SIP_UNPLUGGED && state != SIP_DRINK && state != SIP_FULL)) {
 		state = w;
 		t = 0;
+		/* kept in the pin's log: with the cable out there is no other way to see when it did what */
+		static const char *const SAYS[] = {"out of sight", "drinks", "full", "unplugged"};
+		ESP_LOGI("matcha", "%s", SAYS[w]);
 		if (w == SIP_DRINK) t = SIP_S + REST_S - 0.9f; /* the straw comes first, then the first gulp */
 	}
 	t += dt;
@@ -260,5 +264,7 @@ void sip_init(lv_obj_t *parent, sip_t (*w)(void))
 	lv_obj_add_event_cb(obj, draw_cb, LV_EVENT_DRAW_MAIN, NULL);
 	timer = lv_timer_create(tick, 250, NULL);
 }
+
+bool sip_drinking(void) { return shown && state == SIP_DRINK; }
 
 void sip_cup(int pct) { cup = clamp01(0.15f + pct * 0.0085f); }

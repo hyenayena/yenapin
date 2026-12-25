@@ -58,7 +58,8 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   from (also at power on); a touch while it is leaving calls it back. Half of the times, by chance, the screen fades
   into the dark instead and the eyes come out of it.
 - Charging, on the eyes: it drinks through a straw from a cup of iced matcha that peeks out at the bottom edge, where
-  the USB port is (`main/sip.c`), emptier the fuller the battery; a smile when the battery is full, a surprised mouth when the cable goes. Another mood hides the straw.
+  the USB port is (`main/sip.c`), emptier the fuller the battery; a smile when the battery is full, a surprised mouth when the cable goes. It starts and
+  ends with the cable, within a second; on a full battery the cable gets a few sips. Another mood hides the straw.
 - Sleep: once the screen is dark the pin sleeps deeply: Wi-Fi and the connection to yena are off, the panel and the
   touch are in their sleep modes, nothing is polled; only the top key (PWR) wakes it. It then starts again on its
   eyes and joins Wi-Fi and yena in the background (the chat comes back with `sync`). A running update keeps the screen lit;
@@ -104,7 +105,8 @@ Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yen
 - `main/plog.c` the log: catches ESP_LOG output, keeps it in RTC memory, then in a flash ring registered at start past `ota_1` (not in `partitions.csv`: OTA never rewrites the partition table), and hands out the parts for a transfer
 - `main/power.c` starts the panel and the touch (keeping their handles) and puts the pin into deep sleep or powers it off
 
-Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is read every 15 s while awake (`main/battery.c`): the chat screen
+Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is read every 15 s while awake, the cable several times a second
+(`main/battery.c`, `main/cable.h`): the chat screen
 shows a battery with the percent inside, filled to the level, and a bolt while USB power is in; the menu adds a line.
 Without the PMIC or a battery the indicator stays hidden.
 
