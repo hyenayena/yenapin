@@ -9,7 +9,7 @@
 #define W (2 * CX)
 #define TOP_Y 298        /* the object's top on the screen */
 #define H (LV_VER_RES - TOP_Y)
-#define MOUTH_Y 28       /* the mouth's middle, in the object */
+#define MOUTH_Y 36       /* the mouth's middle, in the object */
 #define STRAW_W 22
 #define GLASS 3          /* the straw's wall */
 #define CUP_Y 92         /* the cup's rim */
@@ -94,12 +94,33 @@ static void line(lv_layer_t *l, float x1, float y1, float x2, float y2, int w, u
 /* The cup's half width y pixels under its rim. */
 static float cup_half(float y) { return CUP_HALF - 4 - CUP_TAPER * y; }
 
+/* Two bows side by side, w thick, their middle at (CX, y). */
+static void bows(lv_layer_t *l, float r, float y, int w, uint32_t color)
+{
+	if (r < 4) return;
+	lv_draw_arc_dsc_t d;
+	lv_draw_arc_dsc_init(&d);
+	lv_area_t o;
+	lv_obj_get_coords(obj, &o);
+	d.radius = (uint16_t)lroundf(r + w / 2.0f);
+	d.width = w;
+	d.rounded = 1;
+	d.color = lv_color_hex(color);
+	d.start_angle = 0;
+	d.end_angle = 180;
+	d.center.y = o.y1 + (int)lroundf(y);
+	for (int i = -1; i <= 1; i += 2) {
+		d.center.x = o.x1 + CX + i * (int)lroundf(r);
+		lv_draw_arc(l, &d);
+	}
+}
+
 static void draw_cb(lv_event_t *e)
 {
 	lv_layer_t *l = lv_event_get_layer(e);
 	float off = (1 - ease(in)) * (H - MOUTH_Y + 8); /* how far below its place it all is */
-	float top = MOUTH_Y - 2 + off, rim = CUP_Y + off;
-	const float len = CUP_Y - MOUTH_Y + 22; /* a gulp's way: from the drink to the mouth */
+	float top = MOUTH_Y + 2 + off, rim = CUP_Y + off;
+	const float len = CUP_Y - MOUTH_Y + 3; /* a gulp's way: from the drink to the mouth */
 	float k;
 	if (top < H) {
 		/* the drink in the cup, row by row (the cup narrows), its surface swinging */
@@ -145,28 +166,18 @@ static void draw_cb(lv_event_t *e)
 	}
 	if (mouth < 0.05f) return;
 	float m = ease(mouth);
-	if (state == SIP_FULL) {
-		/* content: a smile, the lower half of a ring */
-		lv_draw_arc_dsc_t d;
-		lv_draw_arc_dsc_init(&d);
-		lv_area_t o;
-		lv_obj_get_coords(obj, &o);
-		d.center.x = o.x1 + CX;
-		d.center.y = o.y1 + MOUTH_Y - 12;
-		d.radius = 26;
-		d.width = 8;
-		d.rounded = 1;
-		d.color = lv_color_hex(C_SKIN);
-		d.start_angle = 90 - (int)(58 * m);
-		d.end_angle = 90 + (int)(58 * m);
-		lv_draw_arc(l, &d);
+	if (state == SIP_UNPLUGGED) {
+		/* surprised: an "o" */
+		float w = 30 * m, h = 34 * m;
+		box(l, CX, MOUTH_Y - h / 2, w, h, LV_RADIUS_CIRCLE, C_SKIN, 255);
+		box(l, CX, MOUTH_Y - h / 2 + 7 * m, w - 14 * m, h - 14 * m, LV_RADIUS_CIRCLE, 0, 255);
 		return;
 	}
-	/* lips around the straw, pursed as it drinks; without it an "o" */
-	bool open = state == SIP_UNPLUGGED;
-	float w = (open ? 30 : 46 - 7 * suck) * m, h = (open ? 34 : 24 + 5 * suck) * m;
-	box(l, CX, MOUTH_Y - h / 2, w, h, LV_RADIUS_CIRCLE, C_SKIN, 255);
-	if (open) box(l, CX, MOUTH_Y - h / 2 + 7 * m, w - 14 * m, h - 14 * m, LV_RADIUS_CIRCLE, 0, 255);
+	/* a cat's mouth, :3 : two little bows side by side, narrower as it sucks, wider when it is content; a dark edge
+	 * sets it off from the straw */
+	float r = (state == SIP_FULL ? 17 : 15 - 2.5f * suck) * m, y = MOUTH_Y - 8 - 2 * suck;
+	bows(l, r, y, 13, 0);
+	bows(l, r, y, 7, C_SKIN);
 }
 
 static void show(bool on)
