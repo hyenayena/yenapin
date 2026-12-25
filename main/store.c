@@ -112,18 +112,21 @@ static void save_nets(const store_net_t *nets, int count)
 
 int store_nets(store_net_t *out, int max)
 {
-	store_net_t nets[STORE_MAX_NETS];
+	/* off the stack: the system's event task, which asks at a scan's end, has little of it */
+	store_net_t *nets = malloc(sizeof(store_net_t) * STORE_MAX_NETS);
+	if (!nets) return 0;
 	int count = load_nets(nets);
 	if (count > max) count = max;
 	memcpy(out, nets, sizeof(store_net_t) * count);
+	free(nets);
 	return count;
 }
 
 void store_net_save(const char *ssid, const char *pass)
 {
-	store_net_t nets[STORE_MAX_NETS];
+	store_net_t *nets = calloc(2 * STORE_MAX_NETS, sizeof(store_net_t)), *next = nets + STORE_MAX_NETS;
+	if (!nets) return;
 	int count = load_nets(nets);
-	store_net_t next[STORE_MAX_NETS] = {0};
 	strlcpy(next[0].ssid, ssid, sizeof(next[0].ssid));
 	strlcpy(next[0].pass, pass ? pass : "", sizeof(next[0].pass));
 	int n = 1;
@@ -131,6 +134,7 @@ void store_net_save(const char *ssid, const char *pass)
 		if (strcmp(nets[i].ssid, ssid) != 0) next[n++] = nets[i];
 	}
 	save_nets(next, n);
+	free(nets);
 }
 
 void store_net_forget(const char *ssid)

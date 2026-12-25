@@ -56,3 +56,6 @@ CONFIG_LV_ASSERT_HANDLER_INCLUDE="../../../../main/lv_assert_reboot.h"
 CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 # Faster start after waking from deep sleep: no test of the 8 MB PSRAM on every start
 CONFIG_SPIRAM_MEMTEST=n
+
+# the Wi-Fi handlers read and save the networks on it (2304 overflowed)
+CONFIG_ESP_SYSTEM_EVENT_TASK_STACK_SIZE=4096

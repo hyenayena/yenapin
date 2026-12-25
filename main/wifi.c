@@ -81,7 +81,13 @@ static void on_scan_done(void)
 		return;
 	}
 	esp_wifi_scan_get_ap_records(&n, recs);
-	store_net_t saved[STORE_MAX_NETS];
+	/* this runs on the system's event task: its stack is too small for these (it overflowed, and the pin restarted) */
+	store_net_t *saved = malloc(sizeof(store_net_t) * STORE_MAX_NETS);
+	if (!saved) {
+		free(recs);
+		free(res);
+		return;
+	}
 	int saved_n = store_nets(saved, STORE_MAX_NETS);
 	for (int i = 0; i < n; i++) {
 		if (!recs[i].ssid[0]) continue;
@@ -110,6 +116,7 @@ static void on_scan_done(void)
 					user_join = false;
 					start_join(saved[k].ssid, saved[k].pass);
 					free(res);
+					free(saved);
 					return;
 				}
 			}
@@ -119,6 +126,7 @@ static void on_scan_done(void)
 	} else if (mode == MODE_SCAN_ONLY) {
 		mode = MODE_IDLE;
 	}
+	free(saved);
 	app_post(EV_WIFI_SCAN, 0, res);
 }
 
@@ -131,7 +139,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 		bool was_up = up;
 		up = false;
 		if (mode != MODE_JOIN) return;
-		ESP_LOGW(TAG, "disconnected, reason %d", d->reason);
+		ESP_LOGW(TAG, "disconnected, reason %d, %d dBm", d->reason, d->rssi);
 		if (was_up) {
 			app_post(EV_WIFI_DOWN, d->reason, NULL);
 			retry_delay_ms = 1000;
