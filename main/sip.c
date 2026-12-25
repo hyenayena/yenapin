@@ -19,9 +19,11 @@
 #define C_SKIN 0xF8FCF8  /* the eyes' white */
 #define C_WALL 0xD5E4EE
 #define C_INSIDE 0x1B242C
-#define C_DRINK 0x4CD964
-#define C_DEEP 0x2FB34A
-#define C_LIGHT 0xB6F5C0
+/* iced matcha: the drink, darker down in the cup, its foam */
+#define C_DRINK 0x9CC65A
+#define C_DEEP 0x7FAE45
+#define C_LIGHT 0xD9E8B0
+#define C_ICE 0xC3DD98
 
 #define SIP_S 2.5f       /* a drink, three gulps */
 #define REST_S 1.9f      /* then a look around */
@@ -104,7 +106,17 @@ static void draw_cb(lv_event_t *e)
 		float surf = rim + 16 + (1 - cup) * 34;
 		for (float y = surf; y < H; y += 2) box(l, CX, y, 2 * cup_half(y - rim), 2, 0, C_DEEP, 255);
 		float s = 1.5f * sinf(wob);
-		box(l, CX, surf - 5 + s, 2 * cup_half(surf - rim) - 2, 10, LV_RADIUS_CIRCLE, C_DRINK, 255);
+		/* ice, bobbing at the surface */
+		static const float ICE[][3] = {{-32, 0, 20}, {31, 1.6f, 22}};
+		for (int i = 0; i < 2; i++) {
+			float iy = surf - 7 + 2 * sinf(wob * 0.6f + ICE[i][1]), a = ICE[i][2];
+			box(l, CX + ICE[i][0], iy, a, a, 5, C_ICE, 255);
+			box(l, CX + ICE[i][0] - a / 4, iy + 4, 4, a / 2, 2, 0xFFFFFF, 130);
+		}
+		/* the foam: a thick light layer with little domes */
+		box(l, CX, surf - 3 + s, 2 * cup_half(surf - rim) - 2, 9, 4, C_LIGHT, 255);
+		static const float DOME[][2] = {{-46, 9}, {-17, 11}, {17, 9}, {45, 10}};
+		for (int i = 0; i < 4; i++) box(l, CX + DOME[i][0] * 0.95f, surf - 6 + s, DOME[i][1], DOME[i][1], LV_RADIUS_CIRCLE, C_LIGHT, 255);
 		/* the straw: into the drink */
 		float foot = H + 12;
 		box(l, CX, top, STRAW_W, foot - top, 6, C_WALL, 255);
@@ -117,19 +129,11 @@ static void draw_cb(lv_event_t *e)
 			if (!gulp(i, &k)) continue;
 			float y = rim + 8 - k * len;
 			box(l, CX, y + GLASS, STRAW_W - 2 * GLASS + 9 * sinf(k * (float)M_PI), 28 - 2 * GLASS, LV_RADIUS_CIRCLE, C_DRINK, 255);
-			/* bubbles in it */
+			/* foam in it */
 			box(l, CX + 3, y + 7, 5, 5, LV_RADIUS_CIRCLE, C_LIGHT, 255);
 			box(l, CX - 3, y + 16, 4, 4, LV_RADIUS_CIRCLE, C_LIGHT, 255);
 		}
 		box(l, CX - 5, top + 9, 3, foot - top, 2, 0xFFFFFF, 140); /* the light on the straw */
-		/* bubbles coming up in the cup */
-		static const float BUB[][3] = {{-34, 0.1f, 7}, {30, 0.45f, 6}, {-20, 0.75f, 5}, {42, 0.9f, 4}};
-		for (int i = 0; i < 4; i++) {
-			float p = BUB[i][1] + wob * 0.07f;
-			p -= floorf(p);
-			float y = H + 4 - p * (H + 4 - surf - 6);
-			if (y < H) box(l, CX + BUB[i][0] * 0.8f + 2 * sinf(wob + i), y, BUB[i][2], BUB[i][2], LV_RADIUS_CIRCLE, C_LIGHT, 200);
-		}
 		/* the cup itself: its sides, a light on it, the rim round everything */
 		float low = H + 4 - rim;
 		line(l, CX - cup_half(0), rim + 6, CX - cup_half(low), rim + low, 4, C_WALL, 255);

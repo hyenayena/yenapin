@@ -56,7 +56,7 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   button or an ask wakes the screen and it walks back in from the other side, settles and looks back where it came
   from (also at power on); a touch while it is leaving calls it back. Half of the times, by chance, the screen fades
   into the dark instead and the eyes come out of it.
-- Charging, on the eyes: it drinks through a straw from a cup of something green that peeks out at the bottom edge, where
+- Charging, on the eyes: it drinks through a straw from a cup of iced matcha that peeks out at the bottom edge, where
   the USB port is (`main/sip.c`), emptier the fuller the battery; a smile when the battery is full, a surprised mouth when the cable goes. Another mood hides the straw.
 - Sleep: once the screen is dark the pin sleeps deeply: Wi-Fi and the connection to yena are off, the panel and the
   touch are in their sleep modes, nothing is polled; only the top key (PWR) wakes it. It then starts again on its
