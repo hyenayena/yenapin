@@ -11,7 +11,8 @@
 
 static int64_t now_us;
 int64_t esp_timer_get_time(void) { return now_us; }
-uint32_t esp_random(void) { return (uint32_t)random(); }
+static int chance = -1; /* >= 0: what esp_random says */
+uint32_t esp_random(void) { return chance >= 0 ? (uint32_t)chance : (uint32_t)random(); }
 static uint32_t tick_cb(void) { return (uint32_t)(now_us / 1000); }
 static int depth;
 bool bsp_display_lock(uint32_t ms) { (void)ms; depth++; return true; }
@@ -250,15 +251,21 @@ int main(void)
 	ui_ask_close("f1"); run(500);
 	/* Asleep with a fade and back; called back halfway; then the walk again. */
 	ui_menu("0.7.0", 60, 70, 90, 30); run(300);
-	ui_home(true); ui_sleep_fade(true); ui_wake(); run(85000);
+	ui_home(true); chance = 1; ui_wake(); run(85000);
 	for (int i = 0; i < 100 && panel_pct == 60; i++) run(100);
 	light("asleep", 12, 150); shot("fade_dark");
 	ui_button(); run(60); shot("fade_wake"); light("awake", 10, 70);
 	run(85000);
 	for (int i = 0; i < 100 && panel_pct == 60; i++) run(100);
 	run(400); ui_button(); light("called back", 10, 70);
-	ui_sleep_fade(false); run(85000); light("walks off", 14, 500);
+	chance = 0; run(85000); light("walks off", 14, 500);
 	ui_button(); light("walks in", 6, 300); shot("walk_in"); run(2000);
+	chance = -1;
+	{
+		int faded = 0;
+		for (int i = 0; i < 20; i++) { run(95000); if (!ui_dark()) printf("not asleep\n"); faded += ui_slept_fade(); ui_button(); run(3000); }
+		printf("asleep 20 times: %d faded\n", faded);
+	}
 	ui_home(false); run(300);
 	/* Connecting: from the networks to the logo, on to the paw, the pairing code, the keyboard over it, the chat. */
 	ui_wifi_list(NULL); run(300); shot("conn_list"); printf("networks: home %d\n", ui_home_active());

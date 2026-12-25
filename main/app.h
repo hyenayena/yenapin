@@ -20,7 +20,6 @@ typedef enum {
 	EV_UI_BACK,
 	EV_UI_BRIGHTNESS,    /* i: percent */
 	EV_UI_SCREEN_OFF,    /* i: seconds without touches before the screen goes dark */
-	EV_UI_SLEEP_FADE,    /* i: 1 to fall asleep with a fade, 0 with the character walking off */
 	EV_UI_FPS,           /* i: frames a second */
 	EV_UI_DEBUG,         /* i: 1 to show the debug things (the frame counter) */
 	EV_UI_CONFIRM,       /* i: confirm purpose, data unused */

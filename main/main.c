@@ -45,6 +45,7 @@ typedef enum {
 static QueueHandle_t queue;
 static screen_t screen = S_BOOT;
 static char server[128];
+RTC_DATA_ATTR static bool slept_fade; /* how it fell asleep: it wakes the same way */
 static char pending_ssid[33];
 static char *draft;
 static char pair_code[PROTO_CODE_LEN + 1];
@@ -418,6 +419,7 @@ static void maybe_sleep(void)
 	if (screen == S_OTA || ota_running() || ota_pending() || talking()) return;
 	ESP_LOGI(TAG, "idle: sleeping");
 	link_stop();
+	slept_fade = ui_slept_fade();
 	power_sleep();
 }
 
@@ -876,10 +878,6 @@ static void handle(app_event_t *ev)
 		store_set_i32("screenoff", screen_off);
 		ui_screen_off(screen_off);
 		break;
-	case EV_UI_SLEEP_FADE:
-		store_set_i32("sleepfade", ev->i);
-		ui_sleep_fade(ev->i != 0);
-		break;
 	case EV_UI_FPS:
 		fps = ev->i;
 		store_set_i32("fps", fps);
@@ -1001,7 +999,7 @@ void app_main(void)
 	if (empty) go_empty(&bat);
 	screen_off = store_get_i32("screenoff", SCREEN_OFF_DEFAULT);
 	ui_screen_off(screen_off);
-	ui_sleep_fade(store_get_i32("sleepfade", 0) != 0);
+	ui_wake_fade(slept_fade);
 	fps = store_get_i32("fps", FPS_DEFAULT);
 	ui_fps(fps);
 	ui_debug(store_get_i32("debug", 0) != 0);

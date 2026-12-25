@@ -35,7 +35,7 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
   itself; 16 px squares far from every edge are filled whole, the rest split down to 4 px, where each part's distance
   is a plane through three samples (the hot code runs from IRAM). Each eye is its own image (RGB565 on the home,
   ARGB8888 where something lies behind) with a front and a back buffer: the two eyes are painted at once by two helper
-  tasks (one per core), only when they changed (a move by whole pixels shifts the image instead), and only the pixels
+  tasks (one per core), only when they changed (a move by whole pixels shifts the image instead; they move by quarters of one), and only the pixels
   that differ from the shown image are sent to the screen. Frames come on a fixed 30 per second schedule; big eyes on
   the home run at about 26–30 frames a second.
 - Home: a set-up pin shows only its eyes, big, until the top key (PWR) is pressed; the button
@@ -54,8 +54,8 @@ Board: Waveshare ESP32-S3-Touch-AMOLED-1.75 (466×466 CO5300 AMOLED over QSPI, C
 - The character lives inside the pin: after 90 s without touches (Settings → Screen off after: 30 s to 10 min; no dim step before) it looks to one side and walks
   out past the edge of the screen, bobbing with its steps, and the screen goes dark (AMOLED burn-in). A touch, the
   button or an ask wakes the screen and it walks back in from the other side, settles and looks back where it came
-  from (also at power on); a touch while it is leaving calls it back. With Settings → Sleep animation → Fade the
-  screen fades into the dark instead and the eyes come out of it.
+  from (also at power on); a touch while it is leaving calls it back. Half of the times, by chance, the screen fades
+  into the dark instead and the eyes come out of it.
 - Sleep: once the screen is dark the pin sleeps deeply: Wi-Fi and the connection to yena are off, the panel and the
   touch are in their sleep modes, nothing is polled; only the top key (PWR) wakes it. It then starts again on its
   eyes and joins Wi-Fi and yena in the background (the chat comes back with `sync`). A running update keeps the screen lit;

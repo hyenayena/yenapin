@@ -14,6 +14,7 @@
 #include "prop.h"
 #include "perf.h"
 #include "esp_timer.h"
+#include "esp_random.h"
 #include "power.h"
 
 #define SCR 466
@@ -38,7 +39,7 @@ static battery_t bat;
 static int bright = 80;
 static bool dimmed = false; /* the screen is dark */
 static bool leaving = false; /* the character is on its way out; the screen goes dark when it is gone */
-static bool sleep_fade = false; /* how the pin falls asleep: the screen fades (else the character walks off) */
+static bool sleep_fade; /* how the pin falls asleep and wakes this time: the screen fades (else the character walks off and back in) */
 #define FADE_FULL 256
 #define FADE_TURN_MS 260  /* a screen into the dark, before the eyes */
 #define FADE_EYES_MS 600  /* the eyes out of the dark */
@@ -457,7 +458,6 @@ static void wake(void)
 	eyes_pause(false);
 	if (sleep_fade) {
 		if (was_dark) eyes_show();
-		else eyes_arrive(); /* it may be on its way out: the choice was made meanwhile */
 		if (was_dark) fade = 0;
 		fade_to(FADE_FULL, FADE_EYES_MS, NULL);
 		return;
@@ -640,6 +640,7 @@ static void idle_timer_cb(lv_timer_t *t)
 	/* A pairing code is read and typed elsewhere: it stays lit for as long as it lives. */
 	if (!dimmed && !leaving && idle > (pairing ? LV_MAX(dark_after_ms, PAIR_LIT_MS) : dark_after_ms)) {
 		leaving = true;
+		sleep_fade = esp_random() & 1; /* one or the other, by chance */
 		if (sleep_fade) fade_to(0, FADE_SLEEP_MS, sleep_dark_cb);
 		else eyes_leave();
 	} else if (leaving && idle < 1000) {
@@ -672,12 +673,14 @@ void ui_fps(int fps)
 	unlock();
 }
 
-void ui_sleep_fade(bool on)
+void ui_wake_fade(bool on)
 {
 	lock();
 	sleep_fade = on;
 	unlock();
 }
+
+bool ui_slept_fade(void) { return sleep_fade; }
 
 void ui_screen_off(int sec)
 {
@@ -1185,23 +1188,6 @@ static void fps_cb(lv_event_t *e)
 }
 
 /* "Frame rate": the fewer frames, the less the battery spends on the eyes and the props. */
-static void sleep_cb(lv_event_t *e)
-{
-	light_pick(lv_event_get_target_obj(e));
-	app_post(EV_UI_SLEEP_FADE, (int)(intptr_t)lv_event_get_user_data(e), NULL);
-}
-
-/* How it falls asleep: the character walks off and back in, or the screen fades and the eyes come out of the dark. */
-static void sleep_row(lv_obj_t *list)
-{
-	static const char *const NAMES[] = {"Walk", "Fade"};
-	lv_obj_t *row = choice_row(list, "Sleep animation");
-	for (int i = 0; i < 2; i++) {
-		lv_obj_t *b = button(row, NAMES[i], 140, 48, i == sleep_fade ? C_USER : C_FAINT, C_TEXT);
-		lv_obj_add_event_cb(b, sleep_cb, LV_EVENT_CLICKED, (void *)(intptr_t)i);
-	}
-}
-
 static void fps_row(lv_obj_t *list, int fps)
 {
 	lv_obj_t *row = choice_row(list, "Frame rate");
@@ -1240,7 +1226,6 @@ void ui_menu(const char *fw, int brightness, int volume, int screen_off, int fps
 	slider_row(list, "Brightness", 5, brightness, bright_cb);
 	if (voice_on) slider_row(list, "Volume", 0, volume, volume_cb);
 	screen_off_row(list, screen_off);
-	sleep_row(list);
 	fps_row(list, fps);
 	lv_obj_t *db = button(list, debug ? "Debug mode: on" : "Debug mode: off", 300, 60, debug ? 0x0B2A14 : C_FAINT, debug ? C_TERM : C_TEXT);
 	lv_obj_add_event_cb(db, debug_cb, LV_EVENT_CLICKED, NULL);

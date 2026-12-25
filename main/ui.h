@@ -48,7 +48,10 @@ void ui_brightness(int pct);
 void ui_screen_off(int sec);
 /* How the pin falls asleep and wakes: the screen fades out and the eyes come out of the dark, or (false) the character
  * walks off and back in. */
-void ui_sleep_fade(bool on);
+/* Each time it falls asleep the pin either fades or walks off, by chance, and wakes the same way: which one it was, and,
+ * after a deep sleep (before ui_start), which one it is to be. */
+bool ui_slept_fade(void);
+void ui_wake_fade(bool on);
 void ui_wake(void);
 /* The screen is dark (the character has walked off); on going dark the UI posts EV_UI_DARK. */
 bool ui_dark(void);
