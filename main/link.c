@@ -281,6 +281,11 @@ static void on_binary(const uint8_t *data, size_t len)
 		const cJSON *name = cJSON_GetObjectItemCaseSensitive(j, "name");
 		app_post(EV_LINK_STATE, LINK_ONLINE, app_strdup(cJSON_IsString(name) ? name->valuestring : "pin"));
 	}
+	/* here and not in the app's task: the speech that follows must find the gate open */
+	if (cJSON_IsString(t) && strcmp(t->valuestring, "heard") == 0) {
+		const cJSON *no = cJSON_GetObjectItemCaseSensitive(j, "n");
+		audio_heard(cJSON_IsNumber(no) ? (uint32_t)no->valuedouble : 0);
+	}
 	app_post(EV_LINK_MSG, 0, j);
 }
 

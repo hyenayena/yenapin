@@ -2,6 +2,7 @@
 #include "freertos/task.h"
 #include "driver/gpio.h"
 #include "app.h"
+#include "audio.h"
 #include "talk_key.h"
 
 #define KEY GPIO_NUM_0
@@ -28,7 +29,8 @@ static void run(void *arg)
 		int now = gpio_get_level(KEY);
 		if (now == was) continue;
 		was = now;
-		app_post(EV_TALK, now == 0, NULL);
+		/* the speech stops here, before anything the app's task may be busy with */
+		app_post(EV_TALK, now == 0 ? 1 + audio_interrupt() : 0, NULL);
 	}
 }
 

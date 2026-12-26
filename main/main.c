@@ -92,7 +92,10 @@ static struct {
 	bool held;       /* the lower key is down for a recording */
 	bool recording;  /* until the recording is all sent */
 	bool drop;       /* a tap: the recording is not wanted */
-	bool hushed;     /* the press silenced a speech */
+	int found;       /* what the press found of the speech (SPEECH_*) */
+	bool next;       /* the key went down again before the last recording was all sent, and is still down */
+	uint32_t no;     /* the number of the recording; yena's `heard` carries it */
+	bool waited;     /* the press came while yena turned the one before into text */
 	bool answer;     /* for the open question, not for the chat */
 	bool hearing;    /* yena turns the recording into text */
 	bool turn;       /* the chat works on what was said */
@@ -100,10 +103,13 @@ static struct {
 	int64_t since;   /* the last step of all that, µs */
 	int64_t news;    /* the last message from yena */
 	int64_t down_at;
+	int64_t cut_at;  /* the last press that silenced a speech */
 } talk;
 
 /* A shorter press is a tap: it silences the speech, or stops the answer being written. */
 #define TAP_US (300 * 1000)
+/* Presses that follow one that silenced a speech this fast only mean the same: they do not stop the work too. */
+#define SAME_US (500 * 1000)
 /* An answer that takes longer no longer keeps the screen on; the pin stays up, dark, and lights up when it speaks. */
 #define TALK_LIT_US (3LL * 60 * 1000000)
 /* Without a message from yena for this long (an ask nobody answers, say) the answer is no longer waited for. */
@@ -185,6 +191,7 @@ static void send_rec(bool on, bool cancel)
 	cJSON *j = cJSON_CreateObject();
 	cJSON_AddStringToObject(j, "t", "rec");
 	cJSON_AddBoolToObject(j, "on", on);
+	if (on) cJSON_AddNumberToObject(j, "n", talk.no);
 	if (on && talk.answer) cJSON_AddTrueToObject(j, "answer");
 	if (cancel) cJSON_AddTrueToObject(j, "cancel");
 	if (!link_send(j)) ESP_LOGW(TAG, "rec: not sent");
@@ -207,9 +214,9 @@ static bool talking(void) { return talk.held || talk.recording || talk.speaking 
 
 static void end_talk(void)
 {
-	if (talk.recording) audio_rec_stop();
+	if (talk.recording) audio_rec_stop(true);
 	audio_hush();
-	talk.held = talk.hearing = talk.turn = false;
+	talk.held = talk.next = talk.hearing = talk.turn = false;
 	talk.drop = true;
 }
 
@@ -225,42 +232,65 @@ static void set_voice(voice_t v, const char *why)
 
 static void show_main(void);
 
-static void talk_down(void)
+/* Why the key cannot be used now; NULL when it can, "" when there is nothing to say. */
+static const char *talk_blocked(void)
 {
-	ui_wake();
-	if (talk.recording) return; /* the last one still goes out */
-	if (screen == S_MENU || screen == S_EYES) show_main();
-	if (screen != S_CHAT && screen != S_LINK && screen != S_WIFI_JOIN) return; /* something is being set up */
-	if (!online) {
-		ui_toast("Not connected to Yena yet");
-		return;
-	}
-	if (voice != VOICE_ON) {
-		ui_toast(voice == VOICE_NONE ? "To talk, install the voice module in Yena" : voice_why);
-		return;
-	}
-	if (ui_ask_open() && !ui_ask_is_question()) {
-		ui_toast("Allow or deny first");
-		return;
-	}
+	if (screen != S_CHAT && screen != S_LINK && screen != S_WIFI_JOIN && screen != S_MENU && screen != S_EYES) return ""; /* something is being set up */
+	if (!online) return "Not connected to Yena yet";
+	if (voice != VOICE_ON) return voice == VOICE_NONE ? "To talk, install the voice module in Yena" : voice_why;
+	if (ui_ask_open() && !ui_ask_is_question()) return "Allow or deny first";
+	return NULL;
+}
+
+/* The key is down: the microphone first, then all that may take a while (the screen, the network). */
+static void talk_start(void)
+{
+	talk.next = false;
 	talk.answer = ui_ask_open();
-	talk.hushed = talk.speaking;
 	talk.held = talk.recording = true;
 	talk.drop = false;
+	talk.waited = talk.hearing;
 	talk.hearing = false;
-	talk.down_at = talk.since = esp_timer_get_time();
-	send_rec(true, false); /* silences the speech on yena's side too */
-	audio_rec_start();
+	talk.since = esp_timer_get_time();
+	talk.no = talk.no % 1000000 + 1;
+	int found = audio_rec_start();
+	if (found > talk.found) talk.found = found;
+	show_talk();
+	ui_wake();
+	if (screen == S_MENU || screen == S_EYES) show_main();
+	send_rec(true, false); /* stops the speech on yena's side too */
+	audio_rec_send();
+}
+
+/* found: what the press found of the speech; one that sounded is silent by now. */
+static void talk_down(int found)
+{
+	bool cut = found == SPEECH_SOUNDS;
+	talk.down_at = esp_timer_get_time();
+	if (talk.cut_at && talk.down_at - talk.cut_at < SAME_US) found = SPEECH_SOUNDS;
+	if (found == SPEECH_SOUNDS) talk.cut_at = talk.down_at;
+	if (!talk.recording || found > talk.found) talk.found = found; /* a tap that still ends did not find less */
+	const char *why = talk_blocked();
+	if (!why && !talk.recording) return talk_start();
+	if (cut && online) send_simple("hush"); /* the rest is not wanted, whatever else the press can do */
+	if (!why) {
+		talk.next = true; /* the last recording still goes out */
+		return;
+	}
+	ui_wake();
+	if (screen == S_MENU || screen == S_EYES) show_main();
+	if (why[0]) ui_toast(why);
 }
 
 static void talk_up(void)
 {
+	talk.next = false;
 	if (!talk.held) return;
 	talk.held = false;
 	talk.drop = talk.drop || esp_timer_get_time() - talk.down_at < TAP_US;
 	if (!talk.drop) talk.hearing = true;
 	talk.since = esp_timer_get_time();
-	audio_rec_stop();
+	audio_rec_stop(talk.drop);
 }
 
 /* All of the recording is sent (EV_REC_DONE); also at its longest, with the key still held. */
@@ -276,20 +306,31 @@ static void rec_done(bool failed)
 		talk.hearing = false;
 		return;
 	}
+	if (!talk.drop && !failed) audio_expect(talk.no);
 	send_rec(false, talk.drop || failed);
 	if (failed) {
 		talk.hearing = false;
 		ui_toast("The microphone does not work");
-	} else if (tap && !talk.hushed) {
-		if (chat_state == CHAT_RUNNING && !talk.answer) {
+	} else if (tap && talk.found != SPEECH_SOUNDS && !talk.next) {
+		if ((chat_state == CHAT_RUNNING || talk.waited) && !talk.answer) {
 			send_simple("stop");
 			ui_toast("Stopped");
-		} else ui_toast("Hold the key while you speak");
+		} else if (talk.found == SPEECH_NONE) ui_toast("Hold the key while you speak");
+	}
+	if (talk.next) {
+		if (talk_blocked()) talk.next = false;
+		else talk_start();
 	}
 }
 
-static void on_heard(const char *text)
+/* no: the recording it is of, 0 when yena does not say. */
+static void on_heard(const char *text, uint32_t no)
 {
+	if (no && no != talk.no) {
+		/* the one before: it went to the chat while the key was down again */
+		if (text[0]) talk.turn = true;
+		return;
+	}
 	if (!talk.hearing) return;
 	talk.hearing = false;
 	talk.since = esp_timer_get_time();
@@ -445,7 +486,8 @@ static void on_message(cJSON *j)
 		voice_told = true;
 		set_voice(strcmp(m, "on") == 0 ? VOICE_ON : strcmp(m, "off") == 0 ? VOICE_OFF : VOICE_NONE, jstr(j, "why"));
 	} else if (strcmp(t, "heard") == 0) {
-		on_heard(jstr(j, "x"));
+		const cJSON *no = cJSON_GetObjectItemCaseSensitive(j, "n");
+		on_heard(jstr(j, "x"), cJSON_IsNumber(no) ? (uint32_t)no->valuedouble : 0);
 	} else if (strcmp(t, "ready") == 0) {
 		const cJSON *dbg = cJSON_GetObjectItemCaseSensitive(j, "debug");
 		if (cJSON_IsBool(dbg)) app_post(EV_UI_DEBUG, cJSON_IsTrue(dbg), NULL);
@@ -847,7 +889,7 @@ static void handle(app_event_t *ev)
 		store_set_i32("kbuk", ev->i);
 		break;
 	case EV_TALK:
-		if (ev->i) talk_down();
+		if (ev->i) talk_down(ev->i - 1);
 		else talk_up();
 		break;
 	case EV_REC_DONE:

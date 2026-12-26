@@ -24,6 +24,9 @@ static const char *TAG = "audio";
 #define PLAY_FIRST (300 * BYTES_PER_MS)
 #define STEP_MS 20
 #define STEP (STEP_MS * BYTES_PER_MS)
+/* The I2S driver's DMA holds 90 ms (6 pieces of 240 frames, its default). After a cut they still hold the old speech
+ * and the bus plays them first when it starts again: that many steps of silence at no volume push them out. */
+#define FLUSH_STEPS 5
 
 /* The working buffers live in PSRAM: internal RAM is short, and an update needs a piece of it (ota.c). */
 static struct {
@@ -38,7 +41,7 @@ static volatile int volume = 70;
 /* The recording: the mic's task fills rec_buf, the sender's empties it into the link. */
 static StreamBufferHandle_t rec_buf;
 static TaskHandle_t mic_task, send_task;
-static volatile bool rec_on, rec_filled, rec_failed;
+static volatile bool rec_on, rec_filled, rec_failed, rec_drop;
 
 /* The speech: a ring of PCM under play_mu (held for a copy only). */
 static SemaphoreHandle_t play_mu;
@@ -47,8 +50,13 @@ static uint8_t *ring;
 static size_t ring_at, ring_len;
 static bool play_ended;            /* all of the speech is in the ring */
 static uint8_t play_id;            /* the speech in the ring; 0 none */
-static uint8_t hushed_id;          /* ignored until another one comes */
-static volatile bool play_cut;
+static uint8_t cut_id;             /* the last one that was cut */
+static volatile uint32_t cuts;     /* a speaker that started before the last cut stops */
+static volatile bool sounding;     /* the speaker runs */
+/* yena speaks only after it has heard a recording, and all comes in order: from a cut to the `heard` of the recording
+ * that followed, every piece belongs to an old answer, also of one the pin has not seen begin. */
+static bool gate;
+static uint32_t rec_no;            /* the recording whose `heard` opens the gate; 0 none */
 
 static bool start_bus(void)
 {
@@ -120,6 +128,7 @@ static void send_run(void *arg)
 			bool last = rec_filled; /* before the read: what is in the buffer after it is all there will be */
 			size_t n = xStreamBufferReceive(rec_buf, chunk + have, REC_CHUNK - have, last ? 0 : pdMS_TO_TICKS(50));
 			have += n;
+			if (rec_drop) have = 0; /* a tap: nobody wants it */
 			if (have == REC_CHUNK || (last && n == 0 && have > 0)) {
 				/* offline meanwhile: the rest is thrown away, not waited for */
 				sent = sent && link_send_audio(chunk, have);
@@ -130,17 +139,23 @@ static void send_run(void *arg)
 	}
 }
 
-void audio_rec_start(void)
+int audio_rec_start(void)
 {
-	audio_hush();
+	int was = audio_hush();
 	xStreamBufferReset(rec_buf);
-	rec_filled = rec_failed = false;
+	rec_filled = rec_failed = rec_drop = false;
 	rec_on = true;
-	xTaskNotifyGive(send_task);
 	xTaskNotifyGive(mic_task);
+	return was;
 }
 
-void audio_rec_stop(void) { rec_on = false; }
+void audio_rec_send(void) { xTaskNotifyGive(send_task); }
+
+void audio_rec_stop(bool drop)
+{
+	if (drop) rec_drop = true;
+	rec_on = false;
+}
 
 /* ---------- speech ---------- */
 
@@ -148,10 +163,8 @@ void audio_speech(uint8_t id, const uint8_t *pcm, size_t len)
 {
 	if (!ring || !id) return;
 	xSemaphoreTake(play_mu, portMAX_DELAY);
-	/* what comes while the button is held belongs to an answer yena has not yet heard is cut */
-	if (rec_on) hushed_id = id;
-	if (id != hushed_id) {
-		hushed_id = 0;
+	bool take = gate && id != cut_id;
+	if (take) {
 		if (id != play_id) {
 			play_id = id;
 			ring_at = ring_len = 0;
@@ -170,20 +183,61 @@ void audio_speech(uint8_t id, const uint8_t *pcm, size_t len)
 		ring_len += len;
 	}
 	xSemaphoreGive(play_mu);
-	xTaskNotifyGive(play_task);
+	if (take) xTaskNotifyGive(play_task);
 }
 
-void audio_hush(void)
+/* Under play_mu. */
+static int speech_now(void)
+{
+	return sounding || ring_len > 0 ? SPEECH_SOUNDS : play_id && !play_ended ? SPEECH_PAUSES : SPEECH_NONE;
+}
+
+/* Under play_mu. */
+static void cut(void)
+{
+	if (play_id) cut_id = play_id;
+	play_id = 0;
+	ring_at = ring_len = 0;
+	gate = false;
+	rec_no = 0;
+	cuts++;
+}
+
+int audio_hush(void)
+{
+	if (!ring) return SPEECH_NONE;
+	xSemaphoreTake(play_mu, portMAX_DELAY);
+	int was = speech_now();
+	cut();
+	xSemaphoreGive(play_mu);
+	return was;
+}
+
+int audio_interrupt(void)
+{
+	if (!ring) return SPEECH_NONE;
+	xSemaphoreTake(play_mu, portMAX_DELAY);
+	int was = speech_now();
+	if (was == SPEECH_SOUNDS) cut();
+	xSemaphoreGive(play_mu);
+	return was;
+}
+
+void audio_expect(uint32_t no)
 {
 	if (!ring) return;
 	xSemaphoreTake(play_mu, portMAX_DELAY);
-	if (play_id) hushed_id = play_id;
-	play_id = 0;
-	ring_at = ring_len = 0;
-	play_ended = true;
-	play_cut = true;
+	rec_no = no;
 	xSemaphoreGive(play_mu);
-	xTaskNotifyGive(play_task);
+}
+
+void audio_heard(uint32_t no)
+{
+	if (!ring) return;
+	xSemaphoreTake(play_mu, portMAX_DELAY);
+	/* a yena before pin 0.11.7 does not say which recording it heard */
+	if (rec_no && (!no || no == rec_no)) gate = true;
+	xSemaphoreGive(play_mu);
 }
 
 void audio_new_link(void)
@@ -191,7 +245,7 @@ void audio_new_link(void)
 	audio_hush();
 	if (!ring) return;
 	xSemaphoreTake(play_mu, portMAX_DELAY);
-	hushed_id = 0;
+	cut_id = 0;
 	xSemaphoreGive(play_mu);
 }
 
@@ -211,9 +265,11 @@ static size_t ring_take(uint8_t *out, size_t n, bool *over)
 	return n;
 }
 
-static bool play_ready(void)
+/* *cut_no: `cuts` as this speech begins. */
+static bool play_ready(uint32_t *cut_no)
 {
 	xSemaphoreTake(play_mu, portMAX_DELAY);
+	*cut_no = cuts;
 	bool r = ring_len >= PLAY_FIRST || (ring_len > 0 && play_ended);
 	xSemaphoreGive(play_mu);
 	return r;
@@ -223,23 +279,35 @@ static void play_run(void *arg)
 {
 	(void)arg;
 	int16_t *mono = bufs->spk_in, *out = bufs->spk_out;
+	bool stale = false; /* the DMA holds the end of a speech that was cut */
+	uint32_t mine;
 	for (;;) {
 		ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-		if (!play_ready()) continue;
+		if (!play_ready(&mine)) continue;
 		xSemaphoreTake(codec, portMAX_DELAY);
-		play_cut = false;
+		/* a recording held the codec: what waited may be cut by now */
+		if (!play_ready(&mine)) {
+			xSemaphoreGive(codec);
+			continue;
+		}
 		bool ok = codec_open(&spk, bsp_audio_codec_speaker_init);
 		int vol = -1;
 		if (ok) {
+			sounding = true;
 			/* the library's curve ends at 0 dB, too quiet for this speaker: 70 (the default) is its old top, the rest
 			 * is gain that clips the loudest speech */
 			esp_codec_dev_vol_map_t map[] = {{.vol = 0, .db_value = -40.0f}, {.vol = 70, .db_value = 0.0f}, {.vol = 100, .db_value = 12.0f}};
 			esp_codec_dev_set_vol_curve(spk, &(esp_codec_dev_vol_curve_t){.vol_map = map, .count = 3});
 			app_post(EV_SPEECH, 1, NULL);
+		} else audio_hush();
+		if (ok && stale) {
+			esp_codec_dev_set_out_vol(spk, 0);
+			memset(out, 0, 2 * STEP);
+			for (int i = 0; i < FLUSH_STEPS && cuts == mine; i++) esp_codec_dev_write(spk, out, 2 * STEP);
+			stale = false;
 		}
-		else audio_hush();
 		/* a pause in the speech (yena works on) of over half a second lets the speaker go */
-		for (int quiet = 0; ok && !play_cut && quiet < 500;) {
+		for (int quiet = 0; ok && cuts == mine && quiet < 500;) {
 			if (vol != volume) esp_codec_dev_set_out_vol(spk, vol = volume);
 			bool over;
 			size_t n = ring_take((uint8_t *)mono, STEP, &over);
@@ -249,11 +317,17 @@ static void play_run(void *arg)
 			quiet = n ? 0 : quiet + STEP_MS;
 			if (over && quiet >= 100) break; /* the last of it has left the DMA */
 		}
+		if (ok && cuts != mine) {
+			/* the codec keeps this volume when it opens again, until the DMA is flushed */
+			esp_codec_dev_set_out_vol(spk, 0);
+			stale = true;
+		}
 		if (spk) esp_codec_dev_close(spk);
+		sounding = false;
 		xSemaphoreGive(codec);
 		if (ok) app_post(EV_SPEECH, 0, NULL);
 		/* speech that came while this one ended */
-		if (play_ready()) xTaskNotifyGive(play_task);
+		if (play_ready(&mine)) xTaskNotifyGive(play_task);
 	}
 }
 

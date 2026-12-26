@@ -36,7 +36,7 @@ typedef enum {
 	EV_OTA_FAIL,         /* data: reason */
 	EV_BATTERY,          /* i: battery_pack() */
 	EV_BUTTON,           /* the top key (PWR) */
-	EV_TALK,             /* the lower key (BOOT): i 1 pressed, 0 let go */
+	EV_TALK,             /* the lower key (BOOT): i 0 let go, else pressed: 1 + what it found of the speech (audio.h) */
 	EV_REC_DONE,         /* the recording is over and sent; i: 1 when the microphone did not start */
 	EV_SPEECH,           /* i: 1 the speaker speaks, 0 it fell silent */
 	EV_UI_VOLUME,        /* i: percent */

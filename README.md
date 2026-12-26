@@ -119,6 +119,10 @@ and shoots it three times (`build/host/eyes_<name>_<k>.ppm`; the waits in ms fro
 Log test: `tools/host/plog/run.sh` (needs gcc or clang) runs `main/plog.c` against a flash in memory under AddressSanitizer:
 restarts, a crash, power loss, a full ring that wraps, a full memory buffer, a part cut short.
 
+Talk test: `tools/host/talk/run.sh` (after `idf.py build`, needs clang or gcc; half a minute) runs `main/main.c` and `main/audio.c`
+in real time against a made-up yena, speaker and microphone: the lower key pressed before, in and at the end of an answer, many
+quick presses, late audio, a slow network, a lost connection.
+
 Fonts: Inter (SIL Open Font License, `main/fonts/OFL.txt`).
 Emoji: Noto Emoji images (Apache License 2.0, `main/emoji/LICENSE` and `NOTICE`), 1437 single code points at 22 px in
 `main/emoji/emoji.bin`, drawn through an LVGL image font behind every text font. Rebuild with
