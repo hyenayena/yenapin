@@ -92,11 +92,11 @@ idf.py build
 idf.py -p /dev/cu.usbmodem101 flash monitor
 ```
 
-Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yenapin.bin` (plus the bootloader and partition table for a first flash over USB) with `SHA256SUMS`. In yena: `pin firmware fetch`, then the pins offer the update.
+Releases: bump `version.txt`, tag `v<version>`; the release workflow builds `yenapin.bin` (plus the bootloader and partition table for a first flash over USB) with `SHA256SUMS`, signed with yena's release key (`release/sign.sh`; the secret `YENA_RELEASE_KEY`). yena checks the signature with the key in its `pin` module ([`release/release-key.pub`](release/release-key.pub)) and offers no other firmware. The tag has to be on `main`. In yena: `pin firmware fetch`, then the pins offer the update.
 
 ## Layout
 - `main/main.c` the app task: one queue of events from the UI, Wi-Fi, the link and OTA, and the screen state machine
-- `main/ui.c` LVGL screens: the home's pages, Wi-Fi list, keyboard, chat, settings, asks, the update's pizza
+- `main/ui.c` how the LVGL interface starts; its screens each in a `main/ui_*.c`: the home's pages, Wi-Fi list, keyboard, chat, settings, asks, the update's pizza. What they share is in `main/ui_int.h`
 - `main/audio.c` the microphones and the speaker: a recording streamed to yena, speech played from a buffer; `main/talk_key.c` the lower key
 - `main/wifi.c` scan, join, remembered networks, reconnects
 - `main/link.c` the WebSocket to yena, pairing and the sealed session; `main/proto.c` the cryptography
@@ -110,7 +110,7 @@ Battery: the board's AXP2101 PMIC (I2C 0x34, chip id 0x4A) is read every 15 s wh
 shows a battery with the percent inside, filled to the level, and a bolt while USB power is in; the menu adds a line.
 Without the PMIC or a battery the indicator stays hidden.
 
-Host test: `tools/host/run.sh` (after `idf.py build`, needs clang) runs `ui.c`, `eyes.c`, `eyes_draw.c` and `emoji.c` with the real
+Host test: `tools/host/run.sh` (after `idf.py build`, needs clang) runs `ui.c`, `ui_*.c`, `eyes.c`, `eyes_draw.c` and `emoji.c` with the real
 LVGL on the computer under AddressSanitizer through boot, screen changes in quick succession, settings, emotions,
 keyboards, swipes, asks, talking and an update; run it before a release. With `EMOTIONS=<folder>` it also plays every emotion there
 and shoots it three times (`build/host/eyes_<name>_<k>.ppm`; the waits in ms from `EYES_SHOTS`, default `1100,730,730`). A failed LVGL check on the pin restarts it

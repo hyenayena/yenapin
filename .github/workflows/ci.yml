@@ -5,9 +5,9 @@ on:
 permissions:
   contents: read
 jobs:
-  build:
+  check:
     runs-on: ubuntu-24.04
-    container: espressif/idf:release-v6.0
+    container: espressif/idf:release-v6.0@sha256:368b78d448f2da4540805120f0a228f075a0816b46ac11c62740cce9ec6607d8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: build
