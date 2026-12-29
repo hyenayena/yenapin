@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the pin's UI (ui.c, eyes.c, prop.c, emoji.c with the real LVGL) on this computer under AddressSanitizer: boot screens in
+# Runs the pin's UI (ui*.c, eyes.c, prop.c, emoji.c with the real LVGL) on this computer under AddressSanitizer: boot screens in
 # quick succession, the chat, settings, emotions, keyboard, swipes, asks, an update, idling. Any LVGL check that fails
 # or any use of freed memory stops it with a trace. Needs clang and a firmware build (`idf.py build`) for the config
 # and the managed components. Frames are written as PPM images to the output folder.
@@ -31,7 +31,7 @@ if [ ! -f "$O/obj/.lvgl" ]; then
 	clang $SAN -w $INC -c "$R/managed_components/espressif__cjson/cJSON/cJSON.c" -o "$O/obj/cjson.o"
 	touch "$O/obj/.lvgl"
 fi
-for f in ui eyes eyes_draw sip slice emoji prop; do clang $SAN -Wall -Wno-unused-function -Wno-unused-variable $INC -c "$M/$f.c" -o "$O/obj/m_$f.o"; done
+for f in $(cd "$M" && ls ui*.c | sed 's/\.c$//') eyes eyes_draw sip slice emoji prop; do clang $SAN -Wall -Wno-unused-function -Wno-unused-variable $INC -c "$M/$f.c" -o "$O/obj/m_$f.o"; done
 clang $SAN -w $INC -c "$T/harness.c" -o "$O/obj/harness.o"
 clang -c "$O/blobs.s" -o "$O/obj/blobs.o"
 clang $SAN "$O"/obj/*.o -o "$O/harness" -lm
